@@ -17,6 +17,8 @@ from pathlib import Path
 from datetime import datetime
 import argparse
 
+from src.paths import REPO_ROOT
+
 
 class Colors:
     HEADER = '\033[95m'
@@ -47,11 +49,16 @@ def print_warning(message):
     print(f"{Colors.WARNING}[WARN] {message}{Colors.ENDC}")
 
 
-def run_script(script_path: Path, description: str) -> bool:
+def run_module(module_name: str, description: str) -> bool:
     """Run a pipeline stage script and return True on success."""
     try:
-        print(f"Running: {script_path}")
-        subprocess.run([sys.executable, str(script_path)], check=True, text=True)
+        print(f"Running: python -m {module_name}")
+        subprocess.run(
+            [sys.executable, '-m', module_name],
+            check=True,
+            text=True,
+            cwd=REPO_ROOT,
+        )
         print_success(f"{description} completed successfully")
         return True
     except subprocess.CalledProcessError as e:
@@ -81,7 +88,7 @@ def validate_environment(base_dir: Path) -> bool:
 
 def run_pipeline(skip_validation: bool = False) -> bool:
     start_time = datetime.now()
-    base_dir = Path(__file__).parent
+    base_dir = REPO_ROOT
 
     print_header("SMART GRID MLOPS PIPELINE")
     print(f"Started: {start_time.strftime('%Y-%m-%d %H:%M:%S')}\n")
@@ -94,20 +101,16 @@ def run_pipeline(skip_validation: bool = False) -> bool:
         print_warning("Skipping environment validation (--skip-validation)")
 
     stages = [
-        {'script': base_dir / 'src' / 'pipeline' / '1_process_data.py', 'description': 'Data Processing',         'step': 1},
-        {'script': base_dir / 'src' / 'pipeline' / '2_train_base.py',   'description': 'Base Model Training',     'step': 2},
-        {'script': base_dir / 'src' / 'pipeline' / '3_detect_drift.py', 'description': 'Drift Detection',         'step': 3},
-        {'script': base_dir / 'src' / 'pipeline' / '4_retrain.py',      'description': 'Self-Healing Retraining', 'step': 4},
+        {'module': 'src.pipeline.1_process_data', 'description': 'Data Processing',         'step': 1},
+        {'module': 'src.pipeline.2_train_base',   'description': 'Base Model Training',     'step': 2},
+        {'module': 'src.pipeline.3_detect_drift', 'description': 'Drift Detection',         'step': 3},
+        {'module': 'src.pipeline.4_retrain',      'description': 'Self-Healing Retraining', 'step': 4},
     ]
 
     for stage in stages:
         print_header(f"STAGE {stage['step']}: {stage['description'].upper()}")
 
-        if not stage['script'].exists():
-            print_error(f"Script not found: {stage['script']}")
-            return False
-
-        if not run_script(stage['script'], stage['description']):
+        if not run_module(stage['module'], stage['description']):
             print_error(f"Pipeline aborted at stage {stage['step']}")
             return False
 

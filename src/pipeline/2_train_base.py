@@ -15,18 +15,18 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, m
 import mlflow
 import mlflow.xgboost
 
+from src.paths import (
+    BASE_MODEL_PATH,
+    LOGS_DIR,
+    MLFLOW_TRACKING_URI,
+    MODEL_METADATA_PATH,
+    MODELS_DIR,
+    REPORTS_DIR,
+    REFERENCE_DATA_PATH as TRAIN_DATA_PATH,
+    ensure_runtime_directories,
+)
 
-BASE_DIR = Path(__file__).parent.parent
-DATA_DIR = BASE_DIR / 'data' / 'reference'
-MODELS_DIR = BASE_DIR / 'models'
-LOGS_DIR = BASE_DIR / 'logs'
-REPORTS_DIR = BASE_DIR / 'reports'
-
-MODELS_DIR.mkdir(parents=True, exist_ok=True)
-REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-
-TRAIN_DATA_PATH = DATA_DIR / 'train_base.csv'
-BASE_MODEL_PATH = MODELS_DIR / 'base_model.json'
+ensure_runtime_directories()
 
 # Last 3 months of 2019 held back for validation — model never sees them during training
 VALIDATION_START_DATE = '2019-10-01'
@@ -45,8 +45,6 @@ XGBOOST_PARAMS = {
 }
 
 MLFLOW_EXPERIMENT_NAME = "smart-grid-base-training"
-MLFLOW_TRACKING_URI = "file:" + str(BASE_DIR / "mlruns")
-
 np.random.seed(42)
 
 logging.basicConfig(
@@ -267,7 +265,7 @@ def log_to_mlflow(
         mlflow.xgboost.log_model(model, "model")
         mlflow.log_artifact(str(REPORTS_DIR / 'feature_importance.png'))
         mlflow.log_artifact(str(REPORTS_DIR / 'predictions_vs_actual.png'))
-        mlflow.log_artifact(str(MODELS_DIR / 'model_metadata.json'))
+        mlflow.log_artifact(str(MODEL_METADATA_PATH))
 
         mlflow.set_tag("model_version", "v1.0_baseline")
         mlflow.set_tag("data_period", "2015-2019")

@@ -15,18 +15,20 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 import mlflow
 import mlflow.xgboost
 
+from src.paths import (
+    BASE_MODEL_PATH,
+    CHILD_MODEL_PATH,
+    CURRENT_DATA_PATH,
+    DRIFT_STATUS_PATH,
+    LOGS_DIR,
+    MLFLOW_TRACKING_URI,
+    PRODUCTION_METADATA_PATH,
+    PRODUCTION_MODEL_PATH,
+    REPORTS_DIR,
+    ensure_runtime_directories,
+)
 
-BASE_DIR = Path(__file__).parent.parent
-DATA_DIR = BASE_DIR / 'data' / 'current'
-MODELS_DIR = BASE_DIR / 'models'
-LOGS_DIR = BASE_DIR / 'logs'
-REPORTS_DIR = BASE_DIR / 'reports'
-
-CURRENT_DATA_PATH = DATA_DIR / 'production_stream.csv'
-BASE_MODEL_PATH = MODELS_DIR / 'base_model.json'
-PRODUCTION_MODEL_PATH = MODELS_DIR / 'production_model.json'
-CHILD_MODEL_PATH = MODELS_DIR / 'child_model.json'
-DRIFT_STATUS_PATH = BASE_DIR / 'drift_status.json'
+ensure_runtime_directories()
 
 # Q1 2020 used for fine-tuning, April for validation, May+ as unbiased hold-out
 FINETUNE_END_DATE = '2020-03-31'
@@ -51,8 +53,6 @@ FINETUNE_NUM_BOOST_ROUND = 50
 IMPROVEMENT_THRESHOLD = 5.0
 
 MLFLOW_EXPERIMENT_NAME = "smart-grid-base-training"
-MLFLOW_TRACKING_URI = "file:" + str(BASE_DIR / "mlruns")
-
 np.random.seed(42)
 
 logging.basicConfig(
@@ -241,7 +241,7 @@ def deploy_model(base_model: xgb.Booster, child_model: xgb.Booster, deploy_child
         'parent_model_path': str(BASE_MODEL_PATH),
         'child_model_path': str(CHILD_MODEL_PATH) if deploy_child else None
     }
-    metadata_path = MODELS_DIR / 'production_metadata.json'
+    metadata_path = PRODUCTION_METADATA_PATH
     with open(metadata_path, 'w') as f:
         json.dump(metadata, f, indent=2)
     logger.info(f"Production metadata saved to {metadata_path}")

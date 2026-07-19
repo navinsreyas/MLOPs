@@ -9,7 +9,8 @@ Usage:
 """
 
 import sys
-from pathlib import Path
+
+from src.paths import RAW_DATA_PATH, REPO_ROOT
 
 def check_python_version():
     """Check Python version."""
@@ -51,7 +52,7 @@ def check_dependencies():
 
 def check_data_file():
     """Check if raw data file exists."""
-    data_path = Path(__file__).parent / 'data' / 'raw' / 'complete_dataset.csv'
+    data_path = RAW_DATA_PATH
 
     print(f"\nChecking data file...")
     if data_path.exists():
@@ -67,7 +68,7 @@ def check_data_file():
 
 def check_folder_structure():
     """Check if required folders exist."""
-    base_dir = Path(__file__).parent
+    base_dir = REPO_ROOT
     required_folders = ['data/raw', 'data/reference', 'data/current',
                        'models', 'reports', 'logs', 'src']
 
@@ -86,13 +87,13 @@ def check_folder_structure():
 
 def check_scripts():
     """Check if all required scripts exist."""
-    base_dir = Path(__file__).parent
+    base_dir = REPO_ROOT
     required_scripts = [
-        'src/1_process_data.py',
-        'src/2_train_base.py',
-        'src/3_detect_drift.py',
-        'src/4_retrain.py',
-        'src/app.py'
+        'src/pipeline/1_process_data.py',
+        'src/pipeline/2_train_base.py',
+        'src/pipeline/3_detect_drift.py',
+        'src/pipeline/4_retrain.py',
+        'src/api/app.py'
     ]
 
     print("\nChecking pipeline scripts...")
@@ -148,11 +149,11 @@ def main():
     if all_passed:
         print("✓ ALL CHECKS PASSED - Environment is ready!")
         print("\nYou can now run the pipeline:")
-        print("  1. python src/1_process_data.py")
-        print("  2. python src/2_train_base.py")
-        print("  3. python src/3_detect_drift.py")
-        print("  4. python src/4_retrain.py")
-        print("  5. uvicorn src.app:app --reload")
+        print("  1. python -m src.pipeline.1_process_data")
+        print("  2. python -m src.pipeline.2_train_base")
+        print("  3. python -m src.pipeline.3_detect_drift")
+        print("  4. python -m src.pipeline.4_retrain")
+        print("  5. uvicorn src.api.app:app --reload")
         return 0
     else:
         print("✗ SOME CHECKS FAILED - Please fix the issues above")

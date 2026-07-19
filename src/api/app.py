@@ -10,14 +10,14 @@ import xgboost as xgb
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, validator
 
+from src.paths import (
+    LOGS_DIR,
+    PRODUCTION_METADATA_PATH as METADATA_PATH,
+    PRODUCTION_MODEL_PATH,
+    ensure_runtime_directories,
+)
 
-BASE_DIR = Path(__file__).parent.parent
-MODELS_DIR = BASE_DIR / 'models'
-LOGS_DIR = BASE_DIR / 'logs'
-PRODUCTION_MODEL_PATH = MODELS_DIR / 'production_model.json'
-METADATA_PATH = MODELS_DIR / 'production_metadata.json'
-
-LOGS_DIR.mkdir(parents=True, exist_ok=True)
+ensure_runtime_directories()
 STARTUP_TIME = time.time()
 
 logging.basicConfig(

@@ -2,21 +2,20 @@ import pandas as pd
 import numpy as np
 import json
 import logging
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 from typing import Tuple
 
+from src.paths import (
+    CURRENT_DATA_DIR as CURRENT_DIR,
+    DATA_METADATA_PATH,
+    LOGS_DIR,
+    RAW_DATA_PATH,
+    REFERENCE_DATA_DIR as REFERENCE_DIR,
+    ensure_runtime_directories,
+)
 
-BASE_DIR = Path(__file__).parent.parent
-DATA_DIR = BASE_DIR / 'data'
-RAW_DATA_PATH = DATA_DIR / 'raw' / 'complete_dataset.csv'
-REFERENCE_DIR = DATA_DIR / 'reference'
-CURRENT_DIR = DATA_DIR / 'current'
-LOGS_DIR = BASE_DIR / 'logs'
-
-REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
-CURRENT_DIR.mkdir(parents=True, exist_ok=True)
-LOGS_DIR.mkdir(parents=True, exist_ok=True)
+ensure_runtime_directories()
 
 # COVID lockdowns define our drift boundary: pre-2020 is normal, 2020+ is drifted
 DRIFT_START_DATE = '2020-01-01'
@@ -161,7 +160,7 @@ def save_metadata(reference_df: pd.DataFrame, current_df: pd.DataFrame, imputed_
         "total_samples": int(len(reference_df) + len(current_df)),
         "split_date": DRIFT_START_DATE
     }
-    metadata_path = DATA_DIR / 'metadata.json'
+    metadata_path = DATA_METADATA_PATH
     with open(metadata_path, 'w') as f:
         json.dump(metadata, f, indent=2)
     logger.info(f"Saved metadata -> {metadata_path}")

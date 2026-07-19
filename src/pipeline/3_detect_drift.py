@@ -2,7 +2,6 @@ import pandas as pd
 import numpy as np
 import json
 import logging
-from pathlib import Path
 from datetime import datetime
 from typing import Dict, Tuple
 import warnings
@@ -13,16 +12,16 @@ from evidently.legacy.report import Report
 from evidently.legacy.metric_preset import DataDriftPreset, TargetDriftPreset, DataQualityPreset
 from evidently.legacy.utils.data_preprocessing import ColumnMapping
 
+from src.paths import (
+    CURRENT_DATA_PATH,
+    DRIFT_STATUS_PATH,
+    LOGS_DIR,
+    REFERENCE_DATA_PATH,
+    REPORTS_DIR,
+    ensure_runtime_directories,
+)
 
-BASE_DIR = Path(__file__).parent.parent
-DATA_DIR = BASE_DIR / 'data'
-REFERENCE_DATA_PATH = DATA_DIR / 'reference' / 'train_base.csv'
-CURRENT_DATA_PATH = DATA_DIR / 'current' / 'production_stream.csv'
-REPORTS_DIR = BASE_DIR / 'reports'
-LOGS_DIR = BASE_DIR / 'logs'
-DRIFT_STATUS_PATH = BASE_DIR / 'drift_status.json'
-
-REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+ensure_runtime_directories()
 
 TARGET_COLUMN = 'demand'
 
