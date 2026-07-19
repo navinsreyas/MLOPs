@@ -1,0 +1,106 @@
+# =============================================================================
+# Docker Ignore File
+#
+# Excludes unnecessary files from Docker build context to:
+# - Reduce image size
+# - Speed up builds
+# - Improve security (no sensitive data in image)
+# =============================================================================
+
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+venv/
+env/
+ENV/
+mlops_env/
+.venv
+
+# MLflow tracking data (large, not needed in container)
+mlruns/
+mlartifacts/
+
+# Local logs (generated at runtime)
+logs/
+*.log
+
+# Reports (generated at runtime)
+reports/
+*.html
+
+# Test files and coverage (not needed in production)
+tests/
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+*.cover
+
+# Raw data (only need processed data)
+data/raw/
+data/current/
+*.csv
+
+# Git and version control
+.git/
+.gitignore
+.gitattributes
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Documentation (not needed in runtime image)
+*.md
+docs/
+
+# CI/CD files
+.github/
+.gitlab-ci.yml
+.travis.yml
+
+# Docker files (don't copy into image)
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# Temporary files
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Environment files (may contain secrets)
+.env
+.env.*
+*.env
+
+# Jupyter notebooks
+*.ipynb
+.ipynb_checkpoints/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# OS files
+Thumbs.db
+desktop.ini
+
+# Validation and runner scripts (not needed in container)
+validate_setup.py
+run_pipeline.py
+run_tests.py
+
+# Plan files
+.claude/

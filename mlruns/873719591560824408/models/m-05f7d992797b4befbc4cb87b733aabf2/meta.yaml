@@ -1,0 +1,10 @@
+artifact_location: file:C:\Users\sreya\OneDrive\Desktop\Mlops\mlruns/873719591560824408/models/m-05f7d992797b4befbc4cb87b733aabf2/artifacts
+creation_timestamp: 1769702697542
+experiment_id: '873719591560824408'
+last_updated_timestamp: 1769702703614
+model_id: m-05f7d992797b4befbc4cb87b733aabf2
+model_type: null
+name: model
+source_run_id: 106147ceebff464b8270d61f8df11a1f
+status: 2
+status_message: null

@@ -1,0 +1,67 @@
+# =============================================================================
+# Docker Compose Configuration for Smart Grid MLOps API
+#
+# Usage:
+#   Development: docker-compose up
+#   Production:  docker-compose -f docker-compose.yml up -d
+#
+# Services:
+#   - api: FastAPI prediction service
+#   - (Future) monitoring: Prometheus/Grafana for metrics
+# =============================================================================
+
+version: '3.8'
+
+services:
+  # FastAPI Prediction Service
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: smart-grid-mlops:latest
+    container_name: smart-grid-api
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - LOG_LEVEL=info
+    volumes:
+      # Mount logs for persistence (optional)
+      - ./logs:/app/logs
+      # Mount reports for accessing drift reports (optional)
+      - ./reports:/app/reports
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - mlops-network
+    # Resource limits (adjust based on your needs)
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # Future: Add monitoring services
+  # prometheus:
+  #   image: prom/prometheus:latest
+  #   ...
+
+  # grafana:
+  #   image: grafana/grafana:latest
+  #   ...
+
+networks:
+  mlops-network:
+    driver: bridge
+
+volumes:
+  logs:
+  reports:

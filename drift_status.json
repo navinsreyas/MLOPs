@@ -1,0 +1,11 @@
+{
+  "timestamp": "2026-01-31T12:48:06.649672",
+  "drift_detected": true,
+  "severity": "RED",
+  "n_drifted_features": 14,
+  "share_drifted_features": 0.875,
+  "target_drift": false,
+  "retrain_required": true,
+  "html_report_path": "C:\\Users\\sreya\\OneDrive\\Desktop\\Mlops\\reports\\drift_report_20260131_124804.html",
+  "json_report_path": "C:\\Users\\sreya\\OneDrive\\Desktop\\Mlops\\reports\\drift_report_20260131_124804.json"
+}

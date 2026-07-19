@@ -1,0 +1,14 @@
+artifact_uri: file:C:\Users\sreya\OneDrive\Desktop\Mlops\mlruns/873719591560824408/3d6af2432e884ec6826692757f3387cc/artifacts
+end_time: 1769702139026
+entry_point_name: ''
+experiment_id: '873719591560824408'
+lifecycle_stage: active
+run_id: 3d6af2432e884ec6826692757f3387cc
+run_name: base_model_2015_2019
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1769702131983
+status: 3
+tags: []
+user_id: sreya

@@ -1,0 +1,70 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+.Python
+
+# ===== Virtual environments =====
+venv/
+.venv/
+env/
+mlops_env/
+mlops/
+.conda/
+
+# ===== Secrets — NEVER commit =====
+.env
+
+# ===== MLflow — regenerate locally =====
+mlruns/
+
+# ===== Model binaries — use MLflow Registry for storage =====
+models/*.json
+models/*.pkl
+models/*.joblib
+
+# ===== Generated reports — regenerate by running pipeline =====
+reports/*.html
+reports/*.json
+reports/*.png
+
+# ===== Data files — too large for git; source documented in README =====
+data/raw/*.csv
+data/reference/*.csv
+data/current/*.csv
+data/*.json
+
+# ===== Runtime logs =====
+logs/*.log
+
+# ===== Testing =====
+.coverage
+htmlcov/
+.pytest_cache/
+
+# ===== Jupyter =====
+.ipynb_checkpoints/
+*.ipynb
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== IDE =====
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ===== Docker =====
+.docker/
+
+# ===== Generated runtime files =====
+drift_status.json
+
+# ===== Claude Code IDE settings =====
+.claude/

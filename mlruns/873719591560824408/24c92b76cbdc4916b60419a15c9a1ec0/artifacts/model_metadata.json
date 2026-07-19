@@ -1,0 +1,25 @@
+{
+  "model_version": "v1.0_baseline",
+  "created_at": "2026-01-29T21:32:06.427994",
+  "feature_names": [
+    "RRP",
+    "demand_pos_RRP",
+    "RRP_positive",
+    "demand_neg_RRP",
+    "RRP_negative",
+    "frac_at_neg_RRP",
+    "min_temperature",
+    "max_temperature",
+    "solar_exposure",
+    "rainfall",
+    "month_sin",
+    "month_cos",
+    "is_weekend",
+    "school_day_enc",
+    "holiday_enc"
+  ],
+  "n_features": 15,
+  "model_type": "XGBoost",
+  "framework": "xgboost",
+  "best_iteration": 199
+}

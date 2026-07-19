@@ -1,0 +1,22 @@
+artifact_path: file:C:\Users\sreya\OneDrive\Desktop\Mlops\mlruns/873719591560824408/models/m-d277b039909c4ed8858a0dbfc678d0a8/artifacts
+flavors:
+  python_function:
+    data: model.ubj
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.xgboost
+    python_version: 3.11.9
+  xgboost:
+    code: null
+    data: model.ubj
+    model_class: xgboost.core.Booster
+    model_format: ubj
+    xgb_version: 3.1.3
+mlflow_version: 3.9.0
+model_id: m-d277b039909c4ed8858a0dbfc678d0a8
+model_size_bytes: 628113
+model_uuid: m-d277b039909c4ed8858a0dbfc678d0a8
+prompts: null
+run_id: c90891e9fd46411b91f04ef315234524
+utc_time_created: '2026-01-29 16:04:40.859582'

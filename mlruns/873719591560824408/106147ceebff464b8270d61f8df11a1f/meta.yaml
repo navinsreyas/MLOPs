@@ -1,0 +1,14 @@
+artifact_uri: file:C:\Users\sreya\OneDrive\Desktop\Mlops\mlruns/873719591560824408/106147ceebff464b8270d61f8df11a1f/artifacts
+end_time: 1769702703648
+entry_point_name: ''
+experiment_id: '873719591560824408'
+lifecycle_stage: active
+run_id: 106147ceebff464b8270d61f8df11a1f
+run_name: child_model_covid_adaptation
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1769702697456
+status: 3
+tags: []
+user_id: sreya
