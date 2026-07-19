@@ -21,12 +21,15 @@ class SavedReport:
 
 
 def test_committed_evidently_report_extracts_target_drift_true():
-    report_path = REPO_ROOT / "reports" / "drift_report_20260131_124804.json"
+    report_path = REPO_ROOT / "reports" / "drift_report_20260720_004220.json"
     report = json.loads(report_path.read_text(encoding="utf-8"))
     metrics = drift.extract_drift_metrics(SavedReport(report))
+    assert metrics["n_drifted_features"] == 11
+    assert metrics["share_drifted_features"] == pytest.approx(11 / 13)
+    assert "demand" not in metrics["drifted_feature_names"]
     assert metrics["target_drift_detected"] is True
     assert metrics["target_stattest_name"] == "Wasserstein distance (normed)"
-    assert metrics["target_drift_score"] == pytest.approx(0.23536911971728414)
+    assert metrics["target_drift_score"] == pytest.approx(0.2434599423848401)
     assert metrics["target_stattest_threshold"] == pytest.approx(0.1)
 
 

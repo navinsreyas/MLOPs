@@ -11,12 +11,13 @@ from evidently.legacy.report import Report
 from evidently.legacy.metric_preset import DataDriftPreset, TargetDriftPreset, DataQualityPreset
 from evidently.legacy.utils.data_preprocessing import ColumnMapping
 
-from src.features import TARGET_COLUMN, build_feature_frame
+from src.features import MODEL_FEATURE_NAMES, TARGET_COLUMN, build_feature_frame
 from src.paths import (
     CURRENT_DATA_PATH,
     DRIFT_STATUS_PATH,
     LOGS_DIR,
     REFERENCE_DATA_PATH,
+    REPO_ROOT,
     REPORTS_DIR,
     ensure_runtime_directories,
 )
@@ -93,6 +94,10 @@ def extract_drift_metrics(report: Report) -> Dict:
         metric for metric in metrics
         if metric.get('metric') == 'DatasetDriftMetric'
     ]
+    drift_tables = [
+        metric for metric in metrics
+        if metric.get('metric') == 'DataDriftTable'
+    ]
     target_metrics = [
         metric for metric in metrics
         if metric.get('metric') == 'ColumnDriftMetric'
@@ -103,6 +108,10 @@ def extract_drift_metrics(report: Report) -> Dict:
         raise ValueError(
             f"Expected exactly one DatasetDriftMetric, found {len(data_metrics)}"
         )
+    if len(drift_tables) != 1:
+        raise ValueError(
+            f"Expected exactly one DataDriftTable, found {len(drift_tables)}"
+        )
     if len(target_metrics) != 1:
         raise ValueError(
             f"Expected exactly one ColumnDriftMetric for {TARGET_COLUMN}, "
@@ -110,14 +119,41 @@ def extract_drift_metrics(report: Report) -> Dict:
         )
 
     data_drift = data_metrics[0]['result']
+    drift_by_columns = drift_tables[0].get('result', {}).get('drift_by_columns', {})
     target_drift = target_metrics[0]['result']
     if 'drift_detected' not in target_drift:
         raise ValueError("Target ColumnDriftMetric has no drift_detected result")
 
+    missing_features = sorted(set(MODEL_FEATURE_NAMES) - set(drift_by_columns))
+    if missing_features:
+        raise ValueError(f"DataDriftTable is missing model features: {missing_features}")
+
+    feature_results = {
+        name: drift_by_columns[name] for name in MODEL_FEATURE_NAMES
+    }
+    drifted_feature_names = [
+        name for name, result in feature_results.items()
+        if bool(result.get('drift_detected', False))
+    ]
+    n_drifted_features = len(drifted_feature_names)
+    share_drifted_features = n_drifted_features / len(MODEL_FEATURE_NAMES)
+    dataset_drift_threshold = data_drift.get('drift_share', 0.5)
+
     drift_info = {
-        'dataset_drift': data_drift.get('dataset_drift', False),
-        'n_drifted_features': data_drift.get('number_of_drifted_columns', 0),
-        'share_drifted_features': data_drift.get('share_of_drifted_columns', 0.0),
+        'dataset_drift': share_drifted_features >= dataset_drift_threshold,
+        'dataset_drift_threshold': dataset_drift_threshold,
+        'n_drifted_features': n_drifted_features,
+        'share_drifted_features': share_drifted_features,
+        'drifted_feature_names': drifted_feature_names,
+        'feature_drift_details': {
+            name: {
+                'drift_detected': bool(result.get('drift_detected', False)),
+                'drift_score': result.get('drift_score'),
+                'stattest_name': result.get('stattest_name'),
+                'stattest_threshold': result.get('stattest_threshold')
+            }
+            for name, result in feature_results.items()
+        },
         'target_drift_detected': bool(target_drift['drift_detected']),
         'target_drift_score': target_drift.get('drift_score'),
         'target_stattest_name': target_drift.get('stattest_name'),
@@ -168,13 +204,16 @@ def save_reports(report: Report, drift_info: Dict, severity: str, retrain_requir
         "severity": severity,
         "n_drifted_features": drift_info['n_drifted_features'],
         "share_drifted_features": drift_info['share_drifted_features'],
+        "dataset_drift_threshold": drift_info['dataset_drift_threshold'],
+        "drifted_feature_names": drift_info['drifted_feature_names'],
+        "feature_drift_details": drift_info['feature_drift_details'],
         "target_drift": drift_info['target_drift_detected'],
         "target_drift_score": drift_info['target_drift_score'],
         "target_stattest_name": drift_info['target_stattest_name'],
         "target_stattest_threshold": drift_info['target_stattest_threshold'],
         "retrain_required": retrain_required,
-        "html_report_path": str(html_path),
-        "json_report_path": str(json_path)
+        "html_report_path": str(html_path.relative_to(REPO_ROOT)),
+        "json_report_path": str(json_path.relative_to(REPO_ROOT))
     }
     with open(DRIFT_STATUS_PATH, 'w') as f:
         json.dump(drift_status, f, indent=2)
