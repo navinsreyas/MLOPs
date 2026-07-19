@@ -1,7 +1,7 @@
 import json
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -9,7 +9,8 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field, validator
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.features import MODEL_FEATURE_NAMES, build_feature_frame
 from src.paths import (
@@ -50,7 +51,8 @@ class PredictionRequest(BaseModel):
     RRP_negative: float = Field(..., le=0, description="Mean negative price")
     frac_at_neg_RRP: float = Field(..., ge=0, le=1)
 
-    @validator('date')
+    @field_validator('date')
+    @classmethod
     def validate_date(cls, v):
         try:
             datetime.strptime(v, '%Y-%m-%d')
@@ -58,28 +60,34 @@ class PredictionRequest(BaseModel):
         except ValueError:
             raise ValueError("Date must be in YYYY-MM-DD format")
 
-    @validator('school_day', 'holiday')
+    @field_validator('school_day', 'holiday')
+    @classmethod
     def validate_binary(cls, v):
         if v not in ['Y', 'N']:
             raise ValueError("Must be 'Y' or 'N'")
         return v
 
-    class Config:
-        schema_extra = {
-            "example": {
-                "date": "2020-05-15",
-                "min_temperature": 12.0,
-                "max_temperature": 22.0,
-                "solar_exposure": 15.0,
-                "rainfall": 0.0,
-                "school_day": "Y",
-                "holiday": "N",
-                "RRP": 45.0,
-                "RRP_positive": 45.0,
-                "RRP_negative": 0.0,
-                "frac_at_neg_RRP": 0.0
-            }
+    @model_validator(mode='after')
+    def validate_temperature_range(self):
+        if self.min_temperature > self.max_temperature:
+            raise ValueError("min_temperature must not exceed max_temperature")
+        return self
+
+    model_config = ConfigDict(json_schema_extra={
+        "example": {
+            "date": "2020-05-15",
+            "min_temperature": 12.0,
+            "max_temperature": 22.0,
+            "solar_exposure": 15.0,
+            "rainfall": 0.0,
+            "school_day": "Y",
+            "holiday": "N",
+            "RRP": 45.0,
+            "RRP_positive": 45.0,
+            "RRP_negative": 0.0,
+            "frac_at_neg_RRP": 0.0
         }
+    })
 
 
 class PredictionResponse(BaseModel):
@@ -153,7 +161,7 @@ model_manager = ModelManager()
 def request_to_feature_array(request: PredictionRequest) -> np.ndarray:
     """Apply the shared production feature contract to one API request."""
 
-    return build_feature_frame(pd.DataFrame([request.dict()])).to_numpy(dtype=float)[0]
+    return build_feature_frame(pd.DataFrame([request.model_dump()])).to_numpy(dtype=float)[0]
 
 
 app = FastAPI(
@@ -167,13 +175,12 @@ app = FastAPI(
 
 @app.on_event("startup")
 async def startup_event():
-    """Load model once at startup — fail fast if the model file is missing."""
+    """Load once at startup while keeping readiness endpoints available on failure."""
     try:
         model_manager.load_model(PRODUCTION_MODEL_PATH)
         logger.info("[OK] Application startup complete")
     except Exception as e:
         logger.error(f"Startup failed — model could not be loaded: {str(e)}")
-        raise
 
 
 @app.get("/", tags=["Root"])
@@ -212,7 +219,7 @@ async def predict(request: PredictionRequest):
         return PredictionResponse(
             predicted_demand=round(prediction, 2),
             model_version=model_manager.model_version,
-            timestamp=datetime.utcnow().isoformat() + "Z",
+            timestamp=datetime.now(timezone.utc).isoformat(),
             features_used=len(features)
         )
 
@@ -239,7 +246,7 @@ async def health():
         model_loaded=True,
         model_version=model_manager.model_version,
         uptime_seconds=round(time.time() - STARTUP_TIME, 2),
-        timestamp=datetime.utcnow().isoformat() + "Z"
+        timestamp=datetime.now(timezone.utc).isoformat()
     )
 
 
@@ -260,7 +267,7 @@ async def info():
 @app.exception_handler(Exception)
 async def global_exception_handler(request, exc):
     logger.error(f"Unhandled error: {str(exc)}", exc_info=True)
-    return {"detail": "Internal server error", "error": str(exc)}
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
 if __name__ == "__main__":
