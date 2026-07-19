@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 import json
 import logging
+import os
 import matplotlib.pyplot as plt
 import shutil
 from pathlib import Path
@@ -30,6 +31,7 @@ from src.paths import (
     MLFLOW_TRACKING_URI,
     PRODUCTION_METADATA_PATH,
     PRODUCTION_MODEL_PATH,
+    REPO_ROOT,
     REPORTS_DIR,
     ensure_runtime_directories,
 )
@@ -221,8 +223,8 @@ def deploy_model(base_model: xgb.Booster, child_model: xgb.Booster, deploy_child
         'model_version': 'v2.0_covid_adapted' if deploy_child else 'v1.0_baseline',
         'deployed_at': datetime.now().isoformat(),
         'deployed_model': 'child' if deploy_child else 'parent',
-        'parent_model_path': str(BASE_MODEL_PATH),
-        'child_model_path': str(CHILD_MODEL_PATH) if deploy_child else None,
+        'parent_model_path': str(BASE_MODEL_PATH.relative_to(REPO_ROOT)),
+        'child_model_path': str(CHILD_MODEL_PATH.relative_to(REPO_ROOT)) if deploy_child else None,
         'feature_names': list(MODEL_FEATURE_NAMES),
         'n_features': len(MODEL_FEATURE_NAMES),
         'target_column': TARGET_COLUMN,
@@ -262,6 +264,7 @@ def log_to_mlflow(
     child_model: xgb.Booster, parent_metrics: Dict,
     child_metrics: Dict, improvement_pct: float, deploy_child: bool
 ) -> None:
+    os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
     mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     mlflow.set_experiment(MLFLOW_EXPERIMENT_NAME)
 

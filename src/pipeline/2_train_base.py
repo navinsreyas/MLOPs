@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 import json
 import logging
+import os
 import matplotlib.pyplot as plt
 import seaborn as sns
 from pathlib import Path
@@ -201,6 +202,7 @@ def save_model_artifacts(model: xgb.Booster, feature_names: List[str], model_pat
 
 
 def setup_mlflow() -> None:
+    os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
     mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     mlflow.set_experiment(MLFLOW_EXPERIMENT_NAME)
     logger.info(f"MLflow experiment: {MLFLOW_EXPERIMENT_NAME}")

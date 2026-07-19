@@ -1,5 +1,5 @@
 # Stage 1: Builder — installs Python packages (includes gcc/g++ for compiled extensions)
-FROM python:3.9-slim AS builder
+FROM python:3.11-slim AS builder
 
 WORKDIR /app
 
@@ -14,7 +14,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 # Stage 2: Runtime — minimal image without build tools
-FROM python:3.9-slim
+FROM python:3.11-slim
 
 LABEL maintainer="MLOps Portfolio Project"
 LABEL description="Smart Grid Demand Forecasting API"
@@ -23,7 +23,7 @@ LABEL version="2.0"
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/install/bin:${PATH}" \
-    PYTHONPATH="/install/lib/python3.9/site-packages:${PYTHONPATH}"
+    PYTHONPATH="/install/lib/python3.11/site-packages:${PYTHONPATH}"
 
 WORKDIR /app
 
