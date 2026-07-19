@@ -85,17 +85,43 @@ def generate_drift_report(reference_df: pd.DataFrame, current_df: pd.DataFrame) 
 
 
 def extract_drift_metrics(report: Report) -> Dict:
-    """Extract key scalar metrics from the Evidently report dictionary."""
+    """Extract drift metrics by identity rather than list position."""
     report_dict = report.as_dict()
 
-    data_drift = report_dict['metrics'][0]['result']
-    target_drift = report_dict['metrics'][1]['result']
+    metrics = report_dict.get('metrics', [])
+    data_metrics = [
+        metric for metric in metrics
+        if metric.get('metric') == 'DatasetDriftMetric'
+    ]
+    target_metrics = [
+        metric for metric in metrics
+        if metric.get('metric') == 'ColumnDriftMetric'
+        and metric.get('result', {}).get('column_name') == TARGET_COLUMN
+    ]
+
+    if len(data_metrics) != 1:
+        raise ValueError(
+            f"Expected exactly one DatasetDriftMetric, found {len(data_metrics)}"
+        )
+    if len(target_metrics) != 1:
+        raise ValueError(
+            f"Expected exactly one ColumnDriftMetric for {TARGET_COLUMN}, "
+            f"found {len(target_metrics)}"
+        )
+
+    data_drift = data_metrics[0]['result']
+    target_drift = target_metrics[0]['result']
+    if 'drift_detected' not in target_drift:
+        raise ValueError("Target ColumnDriftMetric has no drift_detected result")
 
     drift_info = {
         'dataset_drift': data_drift.get('dataset_drift', False),
         'n_drifted_features': data_drift.get('number_of_drifted_columns', 0),
         'share_drifted_features': data_drift.get('share_of_drifted_columns', 0.0),
-        'target_drift_detected': target_drift.get('drift_score', 0) > 0.5
+        'target_drift_detected': bool(target_drift['drift_detected']),
+        'target_drift_score': target_drift.get('drift_score'),
+        'target_stattest_name': target_drift.get('stattest_name'),
+        'target_stattest_threshold': target_drift.get('stattest_threshold')
     }
 
     logger.info(f"Dataset drift: {drift_info['dataset_drift']}")
@@ -115,12 +141,12 @@ def determine_drift_severity(n_drifted_features: int, target_drift: bool) -> Tup
     if n_drifted_features <= DRIFT_THRESHOLD_GREEN and not target_drift:
         severity, retrain_required = "GREEN", False
         logger.info("Severity: GREEN — no action required")
-    elif (DRIFT_THRESHOLD_GREEN < n_drifted_features <= DRIFT_THRESHOLD_RED) or target_drift:
-        severity, retrain_required = "YELLOW", True
-        logger.info("Severity: YELLOW — schedule retraining")
-    else:
+    elif n_drifted_features > DRIFT_THRESHOLD_RED and target_drift:
         severity, retrain_required = "RED", True
         logger.warning("Severity: RED — immediate retraining required")
+    else:
+        severity, retrain_required = "YELLOW", True
+        logger.info("Severity: YELLOW — schedule retraining")
 
     return severity, retrain_required
 
@@ -143,6 +169,9 @@ def save_reports(report: Report, drift_info: Dict, severity: str, retrain_requir
         "n_drifted_features": drift_info['n_drifted_features'],
         "share_drifted_features": drift_info['share_drifted_features'],
         "target_drift": drift_info['target_drift_detected'],
+        "target_drift_score": drift_info['target_drift_score'],
+        "target_stattest_name": drift_info['target_stattest_name'],
+        "target_stattest_threshold": drift_info['target_stattest_threshold'],
         "retrain_required": retrain_required,
         "html_report_path": str(html_path),
         "json_report_path": str(json_path)
