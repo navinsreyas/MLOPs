@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
+import pandas as pd
 import xgboost as xgb
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, validator
 
+from src.features import MODEL_FEATURE_NAMES, build_feature_frame
 from src.paths import (
     LOGS_DIR,
     PRODUCTION_METADATA_PATH as METADATA_PATH,
@@ -42,13 +44,11 @@ class PredictionRequest(BaseModel):
     school_day: str = Field(..., description="School day flag (Y/N)")
     holiday: str = Field(..., description="Holiday flag (Y/N)")
 
-    # Pricing features are optional — downstream systems may not have real-time prices
-    RRP: Optional[float] = Field(default=50.0, description="Reserve Reliability Price")
-    demand_pos_RRP: Optional[float] = Field(default=100000.0)
-    RRP_positive: Optional[float] = Field(default=50.0)
-    demand_neg_RRP: Optional[float] = Field(default=0.0)
-    RRP_negative: Optional[float] = Field(default=0.0)
-    frac_at_neg_RRP: Optional[float] = Field(default=0.0, ge=0, le=1)
+    # Market fields are required: serving must never invent prediction-time values.
+    RRP: float = Field(..., description="Regional Reference Price")
+    RRP_positive: float = Field(..., ge=0, description="Mean positive price")
+    RRP_negative: float = Field(..., le=0, description="Mean negative price")
+    frac_at_neg_RRP: float = Field(..., ge=0, le=1)
 
     @validator('date')
     def validate_date(cls, v):
@@ -73,7 +73,11 @@ class PredictionRequest(BaseModel):
                 "solar_exposure": 15.0,
                 "rainfall": 0.0,
                 "school_day": "Y",
-                "holiday": "N"
+                "holiday": "N",
+                "RRP": 45.0,
+                "RRP_positive": 45.0,
+                "RRP_negative": 0.0,
+                "frac_at_neg_RRP": 0.0
             }
         }
 
@@ -106,14 +110,7 @@ class ModelManager:
         self.model_version: Optional[str] = None
         self.loaded_at: Optional[str] = None
 
-        # Feature order must exactly match the training script — XGBoost is order-sensitive
-        self.feature_names = [
-            'RRP', 'demand_pos_RRP', 'RRP_positive', 'demand_neg_RRP',
-            'RRP_negative', 'frac_at_neg_RRP', 'min_temperature',
-            'max_temperature', 'solar_exposure', 'rainfall',
-            'month_sin', 'month_cos', 'is_weekend',
-            'school_day_enc', 'holiday_enc'
-        ]
+        self.feature_names = list(MODEL_FEATURE_NAMES)
 
     def load_model(self, model_path: Path) -> None:
         if not model_path.exists():
@@ -122,6 +119,12 @@ class ModelManager:
         logger.info(f"Loading production model from {model_path}")
         self.model = xgb.Booster()
         self.model.load_model(str(model_path))
+        if self.model.feature_names != self.feature_names:
+            actual = self.model.feature_names
+            self.model = None
+            raise RuntimeError(
+                f"Model feature contract mismatch: expected {self.feature_names}, got {actual}"
+            )
 
         if METADATA_PATH.exists():
             with open(METADATA_PATH, 'r') as f:
@@ -147,28 +150,10 @@ class ModelManager:
 model_manager = ModelManager()
 
 
-def engineer_features(request: PredictionRequest) -> np.ndarray:
-    """
-    Apply identical feature engineering to the serving request as was applied during training.
+def request_to_feature_array(request: PredictionRequest) -> np.ndarray:
+    """Apply the shared production feature contract to one API request."""
 
-    Feature order is enforced explicitly — if this order ever diverges from
-    the training script, predictions will be silently wrong.
-    """
-    date_obj = datetime.strptime(request.date, '%Y-%m-%d')
-    month = date_obj.month
-    month_sin = np.sin(2 * np.pi * month / 12)
-    month_cos = np.cos(2 * np.pi * month / 12)
-    is_weekend = 1 if date_obj.weekday() >= 5 else 0
-    school_day_enc = 1 if request.school_day == 'Y' else 0
-    holiday_enc = 1 if request.holiday == 'Y' else 0
-
-    return np.array([
-        request.RRP, request.demand_pos_RRP, request.RRP_positive,
-        request.demand_neg_RRP, request.RRP_negative, request.frac_at_neg_RRP,
-        request.min_temperature, request.max_temperature,
-        request.solar_exposure, request.rainfall,
-        month_sin, month_cos, is_weekend, school_day_enc, holiday_enc
-    ])
+    return build_feature_frame(pd.DataFrame([request.dict()])).to_numpy(dtype=float)[0]
 
 
 app = FastAPI(
@@ -211,7 +196,7 @@ async def predict(request: PredictionRequest):
         if not model_manager.is_loaded():
             raise HTTPException(status_code=503, detail="Model not loaded")
 
-        features = engineer_features(request)
+        features = request_to_feature_array(request)
 
         if len(features) != len(model_manager.feature_names):
             raise HTTPException(

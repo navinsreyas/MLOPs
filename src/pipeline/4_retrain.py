@@ -15,6 +15,12 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 import mlflow
 import mlflow.xgboost
 
+from src.features import (
+    EXCLUDED_FEATURE_REASONS,
+    MODEL_FEATURE_NAMES,
+    TARGET_COLUMN,
+    build_feature_frame,
+)
 from src.paths import (
     BASE_MODEL_PATH,
     CHILD_MODEL_PATH,
@@ -66,27 +72,6 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def engineer_features(df: pd.DataFrame, drop_date: bool = True) -> pd.DataFrame:
-    """Apply identical feature engineering as the training script."""
-    df_feat = df.copy()
-
-    if not pd.api.types.is_datetime64_any_dtype(df_feat['date']):
-        df_feat['date'] = pd.to_datetime(df_feat['date'])
-
-    month = df_feat['date'].dt.month
-    df_feat['month_sin'] = np.sin(2 * np.pi * month / 12)
-    df_feat['month_cos'] = np.cos(2 * np.pi * month / 12)
-    df_feat['is_weekend'] = (df_feat['date'].dt.weekday >= 5).astype(int)
-    df_feat['school_day_enc'] = (df_feat['school_day'] == 'Y').astype(int)
-    df_feat['holiday_enc'] = (df_feat['holiday'] == 'Y').astype(int)
-
-    drop_cols = ['school_day', 'holiday']
-    if drop_date:
-        drop_cols.append('date')
-
-    return df_feat.drop(columns=drop_cols, errors='ignore')
-
-
 def check_drift_status() -> bool:
     """Read drift_status.json and return whether retraining is required."""
     if not DRIFT_STATUS_PATH.exists():
@@ -113,7 +98,7 @@ def load_2020_data() -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     df = pd.read_csv(CURRENT_DATA_PATH, parse_dates=['date'])
     logger.info(f"Loaded {len(df)} samples ({df['date'].min()} to {df['date'].max()})")
 
-    df_feat = engineer_features(df, drop_date=False)
+    df_feat = build_feature_frame(df, include_target=True, include_date=True)
 
     finetune_df = df_feat[df_feat['date'] <= FINETUNE_END_DATE].copy().drop(columns=['date'])
     validation_df = df_feat[
@@ -142,19 +127,18 @@ def finetune_model(
     validation_df: pd.DataFrame
 ) -> xgb.Booster:
     """
-    Fine-tune the base model on Q1 2020 via XGBoost warm-start (transfer learning).
+    Fine-tune the base model on Q1 2020 via XGBoost warm-start training.
 
     The xgb_model parameter continues training from existing tree weights rather
     than starting from scratch. This preserves 5 years of pre-COVID demand patterns
     while adapting to COVID-era distribution shifts with just 90 days of data.
     """
-    logger.info("Starting transfer learning fine-tuning...")
+    logger.info("Starting XGBoost warm-start fine-tuning...")
 
-    target_col = 'demand'
-    X_finetune = finetune_df.drop(columns=[target_col])
-    y_finetune = finetune_df[target_col]
-    X_val = validation_df.drop(columns=[target_col])
-    y_val = validation_df[target_col]
+    X_finetune = finetune_df.loc[:, list(MODEL_FEATURE_NAMES)]
+    y_finetune = finetune_df[TARGET_COLUMN]
+    X_val = validation_df.loc[:, list(MODEL_FEATURE_NAMES)]
+    y_val = validation_df[TARGET_COLUMN]
 
     dtrain = xgb.DMatrix(X_finetune, label=y_finetune, feature_names=list(X_finetune.columns))
     dval = xgb.DMatrix(X_val, label=y_val, feature_names=list(X_finetune.columns))
@@ -180,9 +164,8 @@ def evaluate_on_holdout(
     model: xgb.Booster, holdout_df: pd.DataFrame, model_name: str = "Model"
 ) -> Dict[str, float]:
     """Evaluate a model on the held-out test set."""
-    target_col = 'demand'
-    X_holdout = holdout_df.drop(columns=[target_col])
-    y_holdout = holdout_df[target_col]
+    X_holdout = holdout_df.loc[:, list(MODEL_FEATURE_NAMES)]
+    y_holdout = holdout_df[TARGET_COLUMN]
 
     dmatrix = xgb.DMatrix(X_holdout, feature_names=list(X_holdout.columns))
     y_pred = model.predict(dmatrix)
@@ -239,7 +222,11 @@ def deploy_model(base_model: xgb.Booster, child_model: xgb.Booster, deploy_child
         'deployed_at': datetime.now().isoformat(),
         'deployed_model': 'child' if deploy_child else 'parent',
         'parent_model_path': str(BASE_MODEL_PATH),
-        'child_model_path': str(CHILD_MODEL_PATH) if deploy_child else None
+        'child_model_path': str(CHILD_MODEL_PATH) if deploy_child else None,
+        'feature_names': list(MODEL_FEATURE_NAMES),
+        'n_features': len(MODEL_FEATURE_NAMES),
+        'target_column': TARGET_COLUMN,
+        'excluded_analytical_columns': EXCLUDED_FEATURE_REASONS
     }
     metadata_path = PRODUCTION_METADATA_PATH
     with open(metadata_path, 'w') as f:
@@ -295,7 +282,7 @@ def log_to_mlflow(
         if comparison_plot.exists():
             mlflow.log_artifact(str(comparison_plot))
 
-        mlflow.set_tag("model_type", "transfer_learning")
+        mlflow.set_tag("model_type", "xgboost_warm_start")
         mlflow.set_tag("parent_model", "base_model_2015_2019")
         mlflow.set_tag("deployed", str(deploy_child))
 
@@ -319,7 +306,7 @@ def main():
         logger.info("[3/8] Loading and splitting 2020 data...")
         finetune_df, validation_df, holdout_df = load_2020_data()
 
-        logger.info("[4/8] Fine-tuning model (transfer learning)...")
+        logger.info("[4/8] Fine-tuning model (XGBoost warm-start)...")
         child_model = finetune_model(base_model, finetune_df, validation_df)
 
         logger.info("[5/8] Evaluating parent on hold-out...")

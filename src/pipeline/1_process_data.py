@@ -6,6 +6,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Tuple
 
+from src.features import (
+    EXCLUDED_FEATURE_REASONS,
+    MODEL_FEATURE_COUNT,
+    RAW_DATA_COLUMNS,
+    TARGET_COLUMN,
+)
 from src.paths import (
     CURRENT_DATA_DIR as CURRENT_DIR,
     DATA_METADATA_PATH,
@@ -20,12 +26,7 @@ ensure_runtime_directories()
 # COVID lockdowns define our drift boundary: pre-2020 is normal, 2020+ is drifted
 DRIFT_START_DATE = '2020-01-01'
 
-EXPECTED_COLUMNS = [
-    'date', 'demand', 'RRP', 'demand_pos_RRP', 'RRP_positive',
-    'demand_neg_RRP', 'RRP_negative', 'frac_at_neg_RRP',
-    'min_temperature', 'max_temperature', 'solar_exposure',
-    'rainfall', 'school_day', 'holiday'
-]
+EXPECTED_COLUMNS = RAW_DATA_COLUMNS
 
 logging.basicConfig(
     level=logging.INFO,
@@ -72,29 +73,28 @@ def load_data(data_path: Path) -> pd.DataFrame:
 
 def clean_data(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Apply domain-aware imputation and sort chronologically.
+    Sort chronologically and apply past-only weather imputation.
 
-    Forward-fill is used for min_temperature rather than mean imputation because
-    yesterday's temperature is the best proxy for a missing reading. Backfill
-    would introduce future leakage; mean imputation distorts the distribution.
+    Forward-fill uses only an earlier observation. A leading missing value is
+    rejected because backfill would introduce future information.
     """
-    df_clean = df.copy()
+    df_clean = df.copy().sort_values('date').reset_index(drop=True)
     initial_missing = df_clean.isnull().sum().sum()
 
-    if df_clean['min_temperature'].isnull().any():
-        missing_count = df_clean['min_temperature'].isnull().sum()
-        logger.info(f"Forward-filling {missing_count} missing min_temperature values")
-        df_clean['min_temperature'] = df_clean['min_temperature'].fillna(method='ffill')
-
-        if df_clean['min_temperature'].isnull().any():
-            remaining = df_clean['min_temperature'].isnull().sum()
-            logger.warning(f"Back-filling {remaining} leading NaNs (no prior value available)")
-            df_clean['min_temperature'] = df_clean['min_temperature'].fillna(method='bfill')
+    for column in ('min_temperature', 'max_temperature', 'solar_exposure', 'rainfall'):
+        if df_clean[column].isnull().any():
+            missing_count = int(df_clean[column].isnull().sum())
+            logger.info(f"Forward-filling {missing_count} missing {column} values")
+            df_clean[column] = df_clean[column].ffill()
+            if df_clean[column].isnull().any():
+                raise ValueError(
+                    f"Cannot impute leading missing {column} without future leakage"
+                )
 
     final_missing = df_clean.isnull().sum().sum()
     logger.info(f"Imputation complete: {initial_missing} -> {final_missing} missing values")
 
-    return df_clean.sort_values('date').reset_index(drop=True)
+    return df_clean
 
 
 def validate_split(reference_df: pd.DataFrame, current_df: pd.DataFrame) -> None:
@@ -127,8 +127,8 @@ def split_by_time(df: pd.DataFrame, split_date: str) -> Tuple[pd.DataFrame, pd.D
     validation metrics and producing a model that cannot generalize forward in time.
     """
     split_ts = pd.to_datetime(split_date)
-    reference_df = df[df['date'] <= split_ts].copy()
-    current_df = df[df['date'] > split_ts].copy()
+    reference_df = df[df['date'] < split_ts].copy()
+    current_df = df[df['date'] >= split_ts].copy()
 
     logger.info(f"Split at {split_date}: {len(reference_df)} reference, {len(current_df)} current rows")
     return reference_df, current_df
@@ -158,7 +158,11 @@ def save_metadata(reference_df: pd.DataFrame, current_df: pd.DataFrame, imputed_
         },
         "imputed_values": int(imputed_count),
         "total_samples": int(len(reference_df) + len(current_df)),
-        "split_date": DRIFT_START_DATE
+        "split_date": DRIFT_START_DATE,
+        "split_contract": "reference < split_date; current >= split_date",
+        "target_column": TARGET_COLUMN,
+        "analytical_only_columns": EXCLUDED_FEATURE_REASONS,
+        "model_feature_count": MODEL_FEATURE_COUNT
     }
     metadata_path = DATA_METADATA_PATH
     with open(metadata_path, 'w') as f:
@@ -176,7 +180,7 @@ def main():
         df = load_data(RAW_DATA_PATH)
 
         logger.info("[2/5] Cleaning data...")
-        initial_missing = df['min_temperature'].isnull().sum()
+        initial_missing = int(df.isnull().sum().sum())
         df_clean = clean_data(df)
 
         logger.info("[3/5] Splitting by time...")

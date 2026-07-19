@@ -39,6 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
 COPY --chown=mlops:mlops src/api/ ./src/api/
 COPY --chown=mlops:mlops src/__init__.py ./src/__init__.py
 COPY --chown=mlops:mlops src/paths.py ./src/paths.py
+COPY --chown=mlops:mlops src/features.py ./src/features.py
 COPY --chown=mlops:mlops models/ ./models/
 COPY --chown=mlops:mlops data/reference/ ./data/reference/
 

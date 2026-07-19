@@ -1,5 +1,4 @@
 import pandas as pd
-import numpy as np
 import json
 import logging
 from datetime import datetime
@@ -12,6 +11,7 @@ from evidently.legacy.report import Report
 from evidently.legacy.metric_preset import DataDriftPreset, TargetDriftPreset, DataQualityPreset
 from evidently.legacy.utils.data_preprocessing import ColumnMapping
 
+from src.features import TARGET_COLUMN, build_feature_frame
 from src.paths import (
     CURRENT_DATA_PATH,
     DRIFT_STATUS_PATH,
@@ -22,8 +22,6 @@ from src.paths import (
 )
 
 ensure_runtime_directories()
-
-TARGET_COLUMN = 'demand'
 
 # GREEN: model is stable, monitor only
 # YELLOW: notable shift detected, schedule retraining
@@ -42,32 +40,6 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def engineer_features(df: pd.DataFrame, drop_date: bool = False) -> pd.DataFrame:
-    """
-    Apply identical feature engineering as the training script.
-
-    Drift detection must compare apples-to-apples: if training applied cyclic
-    encoding, the current data must have the same encoding before comparison.
-    """
-    df_feat = df.copy()
-
-    if not pd.api.types.is_datetime64_any_dtype(df_feat['date']):
-        df_feat['date'] = pd.to_datetime(df_feat['date'])
-
-    month = df_feat['date'].dt.month
-    df_feat['month_sin'] = np.sin(2 * np.pi * month / 12)
-    df_feat['month_cos'] = np.cos(2 * np.pi * month / 12)
-    df_feat['is_weekend'] = (df_feat['date'].dt.weekday >= 5).astype(int)
-    df_feat['school_day_enc'] = (df_feat['school_day'] == 'Y').astype(int)
-    df_feat['holiday_enc'] = (df_feat['holiday'] == 'Y').astype(int)
-
-    drop_cols = ['school_day', 'holiday']
-    if drop_date:
-        drop_cols.append('date')
-
-    return df_feat.drop(columns=drop_cols, errors='ignore')
-
-
 def load_and_prepare_data() -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Load reference and current datasets with feature engineering applied."""
     logger.info(f"Loading reference data from {REFERENCE_DATA_PATH}")
@@ -78,8 +50,8 @@ def load_and_prepare_data() -> Tuple[pd.DataFrame, pd.DataFrame]:
     current_df = pd.read_csv(CURRENT_DATA_PATH, parse_dates=['date'])
     logger.info(f"Current: {len(current_df)} samples ({current_df['date'].min()} to {current_df['date'].max()})")
 
-    reference_df = engineer_features(reference_df, drop_date=False)
-    current_df = engineer_features(current_df, drop_date=False)
+    reference_df = build_feature_frame(reference_df, include_target=True, include_date=True)
+    current_df = build_feature_frame(current_df, include_target=True, include_date=True)
 
     return reference_df, current_df
 

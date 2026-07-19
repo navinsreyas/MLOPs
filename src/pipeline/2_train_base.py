@@ -15,6 +15,12 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, m
 import mlflow
 import mlflow.xgboost
 
+from src.features import (
+    EXCLUDED_FEATURE_REASONS,
+    MODEL_FEATURE_NAMES,
+    TARGET_COLUMN,
+    build_feature_frame,
+)
 from src.paths import (
     BASE_MODEL_PATH,
     LOGS_DIR,
@@ -58,54 +64,6 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def engineer_features(df: pd.DataFrame, drop_date: bool = True) -> pd.DataFrame:
-    """
-    Apply feature engineering transformations.
-
-    Month is encoded cyclically (sin + cos) rather than as a raw integer 1–12
-    because December (12) and January (1) are adjacent in the real world but
-    11 units apart numerically. Cyclic encoding preserves the circular topology
-    of the calendar. Both sin and cos are required — sin alone is ambiguous
-    (months 1 and 5 share the same sine value).
-
-    Raw date is dropped to prevent the model learning spurious year-specific patterns
-    that would not generalize to new years.
-
-    Args:
-        df: Input DataFrame with a 'date' column.
-        drop_date: Whether to drop the raw date after encoding.
-
-    Raises:
-        ValueError: If 'date' column is missing.
-    """
-    if 'date' not in df.columns:
-        raise ValueError("Input DataFrame must contain 'date' column")
-
-    df_feat = df.copy()
-
-    if not pd.api.types.is_datetime64_any_dtype(df_feat['date']):
-        df_feat['date'] = pd.to_datetime(df_feat['date'])
-
-    month = df_feat['date'].dt.month
-    df_feat['month_sin'] = np.sin(2 * np.pi * month / 12)
-    df_feat['month_cos'] = np.cos(2 * np.pi * month / 12)
-
-    # weekday(): Monday=0, Sunday=6
-    df_feat['is_weekend'] = (df_feat['date'].dt.weekday >= 5).astype(int)
-
-    df_feat['school_day_enc'] = (df_feat['school_day'] == 'Y').astype(int)
-    df_feat['holiday_enc'] = (df_feat['holiday'] == 'Y').astype(int)
-
-    drop_cols = ['school_day', 'holiday']
-    if drop_date:
-        drop_cols.append('date')
-
-    df_feat = df_feat.drop(columns=drop_cols, errors='ignore')
-
-    logger.info(f"Feature engineering complete. Features: {list(df_feat.columns)}")
-    return df_feat
-
-
 def load_and_split_data(
     data_path: Path, val_start_date: str
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -120,7 +78,7 @@ def load_and_split_data(
     df = pd.read_csv(data_path, parse_dates=['date'])
     logger.info(f"Loaded {len(df)} samples, {df['date'].min()} to {df['date'].max()}")
 
-    df_feat = engineer_features(df, drop_date=False)
+    df_feat = build_feature_frame(df, include_target=True, include_date=True)
 
     val_start = pd.to_datetime(val_start_date)
     train_data = df_feat[df_feat['date'] < val_start].copy().drop(columns=['date'])
@@ -128,11 +86,10 @@ def load_and_split_data(
 
     logger.info(f"Train: {len(train_data)} samples | Val: {len(val_data)} samples")
 
-    target_col = 'demand'
-    X_train = train_data.drop(columns=[target_col])
-    y_train = train_data[target_col]
-    X_val = val_data.drop(columns=[target_col])
-    y_val = val_data[target_col]
+    X_train = train_data.loc[:, list(MODEL_FEATURE_NAMES)]
+    y_train = train_data[TARGET_COLUMN]
+    X_val = val_data.loc[:, list(MODEL_FEATURE_NAMES)]
+    y_val = val_data[TARGET_COLUMN]
 
     logger.info(f"Features ({len(X_train.columns)}): {list(X_train.columns)}")
     return X_train, X_val, y_train, y_val
@@ -233,7 +190,9 @@ def save_model_artifacts(model: xgb.Booster, feature_names: List[str], model_pat
         'feature_names': feature_names,
         'n_features': len(feature_names),
         'model_type': 'XGBoost',
-        'best_iteration': int(model.best_iteration)
+        'best_iteration': int(model.best_iteration),
+        'target_column': TARGET_COLUMN,
+        'excluded_analytical_columns': EXCLUDED_FEATURE_REASONS
     }
     metadata_path = model_path.parent / 'model_metadata.json'
     with open(metadata_path, 'w') as f:
