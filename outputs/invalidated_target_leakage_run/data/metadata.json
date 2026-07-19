@@ -1,0 +1,16 @@
+{
+  "processed_timestamp": "2026-01-31T12:47:38.699712",
+  "reference_samples": 1827,
+  "current_samples": 279,
+  "reference_date_range": {
+    "start": "2015-01-01 00:00:00",
+    "end": "2020-01-01 00:00:00"
+  },
+  "current_date_range": {
+    "start": "2020-01-02 00:00:00",
+    "end": "2020-10-06 00:00:00"
+  },
+  "imputed_values": 0,
+  "total_samples": 2106,
+  "split_date": "2020-01-01"
+}

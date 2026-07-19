@@ -1,7 +1,28 @@
 {
-  "model_version": "v1.0_baseline",
-  "deployed_at": "2026-01-31T12:48:12.129626",
-  "deployed_model": "parent",
-  "parent_model_path": "C:\\Users\\sreya\\OneDrive\\Desktop\\Mlops\\models\\base_model.json",
-  "child_model_path": null
+  "model_version": "v2.0_covid_adapted",
+  "deployed_at": "2026-07-20T00:48:13.935351",
+  "deployed_model": "child",
+  "parent_model_path": "models\\base_model.json",
+  "child_model_path": "models\\child_model.json",
+  "feature_names": [
+    "RRP",
+    "RRP_positive",
+    "RRP_negative",
+    "frac_at_neg_RRP",
+    "min_temperature",
+    "max_temperature",
+    "solar_exposure",
+    "rainfall",
+    "month_sin",
+    "month_cos",
+    "is_weekend",
+    "school_day_enc",
+    "holiday_enc"
+  ],
+  "n_features": 13,
+  "target_column": "demand",
+  "excluded_analytical_columns": {
+    "demand_pos_RRP": "Analytical-only target component; demand_pos_RRP + demand_neg_RRP reconstructs demand and is unavailable before the target is observed.",
+    "demand_neg_RRP": "Analytical-only target component; demand_pos_RRP + demand_neg_RRP reconstructs demand and is unavailable before the target is observed."
+  }
 }

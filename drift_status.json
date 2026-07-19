@@ -1,11 +1,108 @@
 {
-  "timestamp": "2026-01-31T12:48:06.649672",
+  "timestamp": "2026-07-20T00:42:22.284222",
   "drift_detected": true,
   "severity": "RED",
-  "n_drifted_features": 14,
-  "share_drifted_features": 0.875,
-  "target_drift": false,
+  "n_drifted_features": 11,
+  "share_drifted_features": 0.8461538461538461,
+  "dataset_drift_threshold": 0.5,
+  "drifted_feature_names": [
+    "RRP",
+    "RRP_positive",
+    "RRP_negative",
+    "frac_at_neg_RRP",
+    "min_temperature",
+    "max_temperature",
+    "solar_exposure",
+    "rainfall",
+    "month_sin",
+    "month_cos",
+    "school_day_enc"
+  ],
+  "feature_drift_details": {
+    "RRP": {
+      "drift_detected": true,
+      "drift_score": 0.2800046740119009,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "RRP_positive": {
+      "drift_detected": true,
+      "drift_score": 0.2743119312243732,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "RRP_negative": {
+      "drift_detected": true,
+      "drift_score": 0.10754174384780092,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "frac_at_neg_RRP": {
+      "drift_detected": true,
+      "drift_score": 1.1763251995552122,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "min_temperature": {
+      "drift_detected": true,
+      "drift_score": 0.22012935616573395,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "max_temperature": {
+      "drift_detected": true,
+      "drift_score": 0.23192525123624702,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "solar_exposure": {
+      "drift_detected": true,
+      "drift_score": 0.31736594636169874,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "rainfall": {
+      "drift_detected": true,
+      "drift_score": 0.23088630836256205,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "month_sin": {
+      "drift_detected": true,
+      "drift_score": 0.1963560828277126,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "month_cos": {
+      "drift_detected": true,
+      "drift_score": 0.3491461112611177,
+      "stattest_name": "Wasserstein distance (normed)",
+      "stattest_threshold": 0.1
+    },
+    "is_weekend": {
+      "drift_detected": false,
+      "drift_score": 0.00012244711700086202,
+      "stattest_name": "Jensen-Shannon distance",
+      "stattest_threshold": 0.1
+    },
+    "school_day_enc": {
+      "drift_detected": true,
+      "drift_score": 0.2617048560072783,
+      "stattest_name": "Jensen-Shannon distance",
+      "stattest_threshold": 0.1
+    },
+    "holiday_enc": {
+      "drift_detected": false,
+      "drift_score": 0.001850998364820406,
+      "stattest_name": "Jensen-Shannon distance",
+      "stattest_threshold": 0.1
+    }
+  },
+  "target_drift": true,
+  "target_drift_score": 0.2434599423848401,
+  "target_stattest_name": "Wasserstein distance (normed)",
+  "target_stattest_threshold": 0.1,
   "retrain_required": true,
-  "html_report_path": "C:\\Users\\sreya\\OneDrive\\Desktop\\Mlops\\reports\\drift_report_20260131_124804.html",
-  "json_report_path": "C:\\Users\\sreya\\OneDrive\\Desktop\\Mlops\\reports\\drift_report_20260131_124804.json"
+  "html_report_path": "reports\\drift_report_20260720_004220.html",
+  "json_report_path": "reports\\drift_report_20260720_004220.json"
 }

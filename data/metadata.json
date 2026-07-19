@@ -1,16 +1,23 @@
 {
-  "processed_timestamp": "2026-01-31T12:47:38.699712",
-  "reference_samples": 1827,
-  "current_samples": 279,
+  "processed_timestamp": "2026-07-20T00:40:24.839576",
+  "reference_samples": 1826,
+  "current_samples": 280,
   "reference_date_range": {
     "start": "2015-01-01 00:00:00",
-    "end": "2020-01-01 00:00:00"
+    "end": "2019-12-31 00:00:00"
   },
   "current_date_range": {
-    "start": "2020-01-02 00:00:00",
+    "start": "2020-01-01 00:00:00",
     "end": "2020-10-06 00:00:00"
   },
-  "imputed_values": 0,
+  "imputed_values": 4,
   "total_samples": 2106,
-  "split_date": "2020-01-01"
+  "split_date": "2020-01-01",
+  "split_contract": "reference < split_date; current >= split_date",
+  "target_column": "demand",
+  "analytical_only_columns": {
+    "demand_pos_RRP": "Analytical-only target component; demand_pos_RRP + demand_neg_RRP reconstructs demand and is unavailable before the target is observed.",
+    "demand_neg_RRP": "Analytical-only target component; demand_pos_RRP + demand_neg_RRP reconstructs demand and is unavailable before the target is observed."
+  },
+  "model_feature_count": 13
 }

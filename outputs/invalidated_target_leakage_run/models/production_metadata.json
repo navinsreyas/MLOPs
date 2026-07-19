@@ -1,0 +1,7 @@
+{
+  "model_version": "v1.0_baseline",
+  "deployed_at": "2026-01-31T12:48:12.129626",
+  "deployed_model": "parent",
+  "parent_model_path": "C:\\Users\\sreya\\OneDrive\\Desktop\\Mlops\\models\\base_model.json",
+  "child_model_path": null
+}
