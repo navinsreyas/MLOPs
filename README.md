@@ -1,15 +1,18 @@
 # Smart Grid Reliability MLOps Pipeline
 
+[![CI](https://github.com/navinsreyas/MLOPs/actions/workflows/ci.yml/badge.svg)](https://github.com/navinsreyas/MLOPs/actions/workflows/ci.yml)
+
 **Portfolio Project: Applied Systems Thinking with Automated Drift Detection & Self-Healing**
 
 ## Overview
 
-This is a production-grade MLOps pipeline demonstrating:
+This is an end-to-end MLOps pipeline demonstrating:
 - **Concept Drift Detection**: Identifying COVID-19's impact on energy demand patterns
 - **Transfer Learning**: Adapting the base model to new distributions without catastrophic forgetting
 - **Self-Healing**: Automated retraining triggered by drift detection
 - **Model Serving**: FastAPI REST API for real-time demand forecasting
-- **Experiment Tracking**: Full MLflow integration for model lineage and governance
+- **Experiment Tracking**: MLflow with a local file store and parent-child run tagging (no model
+  registry or rollback yet — see Next Steps)
 
 ## Systems Thinking Highlights
 
@@ -573,10 +576,10 @@ conda activate mlops_env
 
 3. **Automated MLOps**:
    - "The pipeline detects drift automatically using Evidently's statistical tests and triggers retraining only when needed."
-   - "MLflow tracks the parent-child model lineage, enabling governance and rollback."
+   - "MLflow tracks the parent-child model lineage via run tags in a local file store — a model registry with governance and rollback is future work, not implemented yet."
 
 4. **Production-Ready**:
-   - "The FastAPI endpoint includes health checks for Kubernetes integration, Pydantic validation for input safety, and comprehensive logging."
+   - "The FastAPI endpoint includes health/readiness checks for load-balancer integration, Pydantic validation for input safety, and comprehensive logging."
 
 ### Demo Flow:
 
@@ -589,21 +592,25 @@ conda activate mlops_env
 
 ## Next Steps (Extensions)
 
+Continuous integration is in place: `.github/workflows/ci.yml` runs the test suite (`python -m
+pytest`) on every push/PR to `master` via GitHub Actions — see the CI badge at the top of this
+file. That covers tests only; orchestration/scheduling and deployment are still future work,
+listed below.
+
 To further enhance this portfolio project:
 
 1. **Airflow/Prefect Orchestration**: Automate the 5-script pipeline
 2. **Docker Containerization**: Package API for deployment
-3. **CI/CD Pipeline**: GitHub Actions for automated testing
-4. **A/B Testing**: Gradual rollout of child model (10% → 100%)
-5. **Prometheus Monitoring**: Track API latency, throughput, error rates
-6. **Feature Store**: Centralize feature engineering logic
+3. **A/B Testing**: Gradual rollout of child model (10% → 100%)
+4. **Prometheus Monitoring**: Track API latency, throughput, error rates
+5. **Feature Store**: Centralize feature engineering logic
 
 ---
 
 ## Contact
 
-**Author**: MLOps Portfolio Project
-**Date**: 2026-01-28
+**Author**: Navin Sreyas
+**Date**: 2026-07-27
 **Framework**: XGBoost, MLflow, Evidently, FastAPI
 
 ---
