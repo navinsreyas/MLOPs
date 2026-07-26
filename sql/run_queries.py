@@ -141,7 +141,7 @@ def main():
         print(f"  deployed_model     = {retrain['deployed_model']!r}")
         print(
             "Reconciliation: read directly from models/metrics_summary.json "
-            "(sourced from PHASE2_CRITICAL_REPAIR.md) - MATCH by construction."
+            "(sourced from documents/PHASE2_CRITICAL_REPAIR.md) - MATCH by construction."
         )
 
         # Query 4

@@ -6,7 +6,7 @@ This document describes the testing strategy for the pipeline's leakage-free fea
 path resolution, drift-detection regression, and serving API.
 
 **Test Results: 21/21 tests passing** (collected 21, passed 21, failed 0, skipped 0 — verified
-2026-07-25 in a dependency-complete environment; see `PHASE2_CRITICAL_REPAIR.md` and
+2026-07-25 in a dependency-complete environment; see `documents/PHASE2_CRITICAL_REPAIR.md` and
 `requirements.txt`/`requirements-dev.txt` for the exact pinned environment this was verified
 against).
 

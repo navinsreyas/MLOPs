@@ -1,6 +1,6 @@
 {
-  "source": "PHASE2_CRITICAL_REPAIR.md",
-  "note": "Committed so headline metrics have a machine-readable artifact instead of living only in markdown prose. Values copied exactly from PHASE2_CRITICAL_REPAIR.md's leakage-free base-model metrics table and leakage-free drift and retraining results section; full-precision fields preserve the source document's own precision, *_rounded fields match the 2-4 decimal figures quoted in README.md.",
+  "source": "documents/PHASE2_CRITICAL_REPAIR.md",
+  "note": "Committed so headline metrics have a machine-readable artifact instead of living only in markdown prose. Values copied exactly from documents/PHASE2_CRITICAL_REPAIR.md's leakage-free base-model metrics table and leakage-free drift and retraining results section; full-precision fields preserve the source document's own precision, *_rounded fields match the 2-4 decimal figures quoted in README.md.",
   "n_features": 13,
   "base_model": {
     "best_iteration": 172,

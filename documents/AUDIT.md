@@ -516,7 +516,7 @@ C:\tmp\smart_grid_audit_env_20260719\python.exe -c "from src.api.app import app;
 ### R12 — Static code/config checks
 
 ```powershell
-rg -n "BASE_DIR|IMPROVEMENT_THRESHOLD|DRIFT_THRESHOLD|metrics\[1\]|drift_score|global_exception_handler|schema_extra|src.app|src/1_process_data|C:\\Users|OneDrive" README.md docs FOR_ME.md src tests *.py *.yml .env.example
+rg -n "BASE_DIR|IMPROVEMENT_THRESHOLD|DRIFT_THRESHOLD|metrics\[1\]|drift_score|global_exception_handler|schema_extra|src.app|src/1_process_data|C:\\Users|OneDrive" README.md docs documents/FOR_ME.md src tests *.py *.yml .env.example
 rg -n "engineer_features|compute_cyclic_month|CANONICAL_FEATURES" src tests
 ```
 

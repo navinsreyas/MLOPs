@@ -145,7 +145,7 @@ def main():
             "or error column, so a per-row actual-vs-predicted chart cannot be built "
             "without fabricating data. The numbers below are the committed **hold-out "
             "evaluation metrics** from models/metrics_summary.json (sourced from "
-            "PHASE2_CRITICAL_REPAIR.md) — they summarize model performance on a held-out "
+            "documents/PHASE2_CRITICAL_REPAIR.md) — they summarize model performance on a held-out "
             "period, not a per-row prediction log."
         )
 

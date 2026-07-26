@@ -13,7 +13,7 @@ originally had exact target leakage — two source columns, `demand_pos_RRP` and
 model as features. That was found, the leakage columns were excluded from the model
 contract, the model was retrained end to end, and every number in this file now reflects
 that corrected, leakage-free run. Full before/after detail is in
-`PHASE2_CRITICAL_REPAIR.md` at the repo root.
+`PHASE2_CRITICAL_REPAIR.md` in this same `documents/` folder.
 
 ---
 

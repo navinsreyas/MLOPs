@@ -78,7 +78,7 @@ data (AEMO/data.vic.gov.au origin): 2,106 daily rows, 2015-01-01 through 2020-10
 Two source columns, `demand_pos_RRP` and `demand_neg_RRP`, are analytical decompositions
 that sum to the target `demand` for every row. They are retained in raw/processed data for
 auditability but are never used as model, drift, or serving inputs — see
-`PHASE2_CRITICAL_REPAIR.md` for the full leakage analysis.
+`documents/PHASE2_CRITICAL_REPAIR.md` for the full leakage analysis.
 
 ---
 
@@ -415,7 +415,7 @@ print(response.json())
 ## Expected Performance Metrics
 
 Actual values are read from **`models/metrics_summary.json`**, a committed JSON artifact whose
-values are copied exactly from `PHASE2_CRITICAL_REPAIR.md`'s leakage-free metrics tables (base
+values are copied exactly from `documents/PHASE2_CRITICAL_REPAIR.md`'s leakage-free metrics tables (base
 model val MAE/R², best_iteration, parent/child hold-out MAE, improvement %, deployed model) — this
 is the machine-readable source of truth for these numbers, rather than markdown prose alone.
 Feature/drift counts additionally cross-check against `models/model_metadata.json`,
