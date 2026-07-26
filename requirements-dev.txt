@@ -4,3 +4,8 @@
 -r requirements.txt
 pytest>=7.4.0
 pytest-cov>=4.1.0
+
+# Dashboard/presentation tools (not runtime serving dependencies) — pinned to the
+# exact versions verified 2026-07-26 against sql/warehouse.duckdb and dashboard/app.py.
+duckdb==1.5.5
+streamlit==1.60.0

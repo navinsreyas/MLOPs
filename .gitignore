@@ -66,5 +66,8 @@ desktop.ini
 # ===== Generated runtime files =====
 drift_status.json
 
+# ===== SQL analytics warehouse — regenerate with sql/build_warehouse.py =====
+sql/warehouse.duckdb
+
 # ===== Claude Code IDE settings =====
 .claude/
