@@ -1,15 +1,22 @@
 # Production dependencies only
 # Install with: pip install -r requirements.txt
+#
+# Pinned to exact versions verified against Python 3.11.15 in a working environment
+# (2026-07-25). evidently is pinned to 0.7.21 specifically because
+# src/pipeline/3_detect_drift.py imports from the evidently.legacy namespace, which
+# does not exist at the old evidently>=0.2.0 floor — a fresh install at that floor
+# would ImportError. Re-verified after pinning: fresh venv, pip install -r
+# requirements.txt -r requirements-dev.txt, pytest collected 21 / passed 21.
 
-pandas>=1.5.0
-numpy>=1.23.0
-xgboost>=1.7.0
-scikit-learn>=1.2.0
-mlflow>=2.3.0
-evidently>=0.2.0
-fastapi>=0.100.0
-uvicorn[standard]>=0.22.0
-pydantic>=2.0.0
-matplotlib>=3.6.0
-seaborn>=0.12.0
-python-multipart>=0.0.6
+pandas==2.3.3
+numpy==2.4.6
+xgboost==3.2.0
+scikit-learn==1.9.0
+mlflow==3.14.0
+evidently==0.7.21
+fastapi==0.139.2
+uvicorn[standard]==0.51.0
+pydantic==2.13.4
+matplotlib==3.11.1
+seaborn==0.13.2
+python-multipart==0.0.32

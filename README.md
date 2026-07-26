@@ -24,35 +24,61 @@ This is a production-grade MLOps pipeline demonstrating:
 ## Project Structure
 
 ```
-c:\Users\sreya\OneDrive\Desktop\Mlops\
+Mlops/
 ├── data/
 │   ├── raw/
-│   │   └── complete_dataset.csv         # Raw Victorian energy data (2015-2020)
+│   │   └── complete_dataset.csv         # Raw Victorian AEMO energy data (2015-2020)
 │   ├── reference/
-│   │   └── train_base.csv               # Generated: 2015-2019 training data
+│   │   └── train_base.csv               # Generated: 2015-2019 reference data (1,826 rows)
 │   └── current/
-│       └── production_stream.csv        # Generated: 2020 production data
+│       └── production_stream.csv        # Generated: 2020 current-period data (280 rows)
 ├── models/
-│   ├── base_model.json                  # Generated: Pre-COVID base model
-│   ├── production_model.json            # Generated: Deployed model (base or child)
-│   └── model_metadata.json              # Generated: Model versioning info
+│   ├── base_model.json                  # Generated: pre-COVID base model (13 features)
+│   ├── child_model.json                 # Generated: warm-started challenger (when promoted)
+│   ├── production_model.json            # Generated: deployed model (base or child)
+│   ├── model_metadata.json              # Generated: base model versioning info
+│   └── production_metadata.json         # Generated: deployment decision record
 ├── reports/
-│   ├── drift_report_<timestamp>.html    # Generated: Interactive drift report
-│   ├── feature_importance.png           # Generated: Feature importance plot
-│   └── parent_vs_child_comparison.png   # Generated: Model comparison chart
+│   ├── drift_report_<timestamp>.html    # Generated: interactive drift report
+│   ├── drift_report_<timestamp>.json    # Generated: machine-readable drift report
+│   ├── feature_importance.png           # Generated: feature importance plot
+│   ├── predictions_vs_actual.png        # Generated: prediction diagnostic plot
+│   └── parent_vs_child_comparison.png   # Generated: model comparison chart
 ├── logs/
-│   ├── pipeline.log                     # Generated: All pipeline logs
+│   ├── pipeline.log                     # Generated: all pipeline logs
 │   └── predictions.log                  # Generated: API prediction logs
 ├── src/
-│   ├── 1_process_data.py                # Data processing & splitting
-│   ├── 2_train_base.py                  # Base model training with MLflow
-│   ├── 3_detect_drift.py                # Drift detection with Evidently
-│   ├── 4_retrain.py                     # Self-healing retraining
-│   └── app.py                           # FastAPI serving application
-├── drift_status.json                    # Generated: Drift alert status
-├── mlruns/                              # Generated: MLflow tracking data
+│   ├── paths.py                         # Canonical repository-root path resolution
+│   ├── features.py                      # Canonical leakage-free feature contract (13 features)
+│   ├── pipeline/
+│   │   ├── 1_process_data.py            # Data processing & splitting
+│   │   ├── 2_train_base.py              # Base model training with MLflow
+│   │   ├── 3_detect_drift.py            # Drift detection with Evidently
+│   │   └── 4_retrain.py                 # Self-healing retraining
+│   └── api/
+│       └── app.py                       # FastAPI serving application
+├── drift_status.json                    # Generated: drift alert status
+├── mlruns/                              # Generated: MLflow tracking data (regenerated locally)
 └── README.md                            # This file
 ```
+
+---
+
+## Dataset Provenance
+
+The raw dataset (`data/raw/complete_dataset.csv`) is Victorian electricity demand and market
+data (AEMO/data.vic.gov.au origin): 2,106 daily rows, 2015-01-01 through 2020-10-06.
+
+- SHA-256 of `data/raw/complete_dataset.csv`: `6DF62E45D66C44EFF2DD6BE180EE7F5061581912F885C9F386100EDBAE5F66BA`
+- Verify locally:
+  ```bash
+  python -c "import hashlib; print(hashlib.sha256(open('data/raw/complete_dataset.csv','rb').read()).hexdigest())"
+  ```
+
+Two source columns, `demand_pos_RRP` and `demand_neg_RRP`, are analytical decompositions
+that sum to the target `demand` for every row. They are retained in raw/processed data for
+auditability but are never used as model, drift, or serving inputs — see
+`PHASE2_CRITICAL_REPAIR.md` for the full leakage analysis.
 
 ---
 
@@ -60,30 +86,40 @@ c:\Users\sreya\OneDrive\Desktop\Mlops\
 
 ### Prerequisites
 
-Ensure you have the `mlops_env` conda environment activated:
+Create and activate the `mlops_env` conda environment (Python 3.11, matching the version this
+project's pinned `requirements.txt` was verified against), then install the pinned dependencies:
 
 ```bash
+conda create -n mlops_env python=3.11 -y
 conda activate mlops_env
+pip install -r requirements.txt
+```
+
+For running the test suite, also install the dev dependencies (adds `pytest`/`pytest-cov` on top
+of `requirements.txt`):
+
+```bash
+pip install -r requirements-dev.txt
 ```
 
 ### Verify Dependencies
 
-Your environment should have:
-- pandas
-- numpy
-- xgboost
-- mlflow
-- scikit-learn
-- evidently
-- fastapi
-- uvicorn
-- matplotlib
-- seaborn
+`requirements.txt` pins every package to the exact version verified in a fresh virtual
+environment (2026-07-25): pandas, numpy, xgboost, scikit-learn, mlflow, evidently, fastapi,
+uvicorn, pydantic, matplotlib, seaborn, python-multipart. `evidently` is pinned to `0.7.21`
+specifically because `src/pipeline/3_detect_drift.py` imports from the `evidently.legacy`
+namespace, which does not exist at earlier versions — installing unpinned or at an older floor
+can break Stage 3 with an `ImportError`. A fresh venv + `pip install -r requirements.txt -r
+requirements-dev.txt` + `pytest` was re-verified to collect and pass all 21 tests.
 
-If any are missing, install them:
+### Running Tests
+
+`pytest` is **not** in `requirements.txt` — it lives in `requirements-dev.txt` (a runtime install
+alone will not let you run the suite). Install the dev dependencies, then run pytest:
 
 ```bash
-pip install pandas numpy xgboost mlflow scikit-learn evidently fastapi uvicorn matplotlib seaborn
+pip install -r requirements-dev.txt
+python -m pytest
 ```
 
 ---
@@ -92,13 +128,22 @@ pip install pandas numpy xgboost mlflow scikit-learn evidently fastapi uvicorn m
 
 ### Phase 1: Data Processing
 
-**Script**: [src/1_process_data.py](src/1_process_data.py)
+**Script**: [src/pipeline/1_process_data.py](src/pipeline/1_process_data.py)
 
 **Purpose**: Split raw data into reference (2015-2019) and current (2020) datasets.
 
+Run as a module, not by file path — `python src/pipeline/1_process_data.py` fails with
+`ModuleNotFoundError: No module named 'src'` because running a script by direct file path does
+not put the repository root on `sys.path`, so the script's own `from src.features import ...`
+cannot resolve. `python -m` runs it with the current directory on `sys.path` instead, which works
+(verified, exit 0):
+
 ```bash
-python src/1_process_data.py
+python -m src.pipeline.1_process_data
 ```
+
+(Equivalently, `python run_pipeline.py` runs all four stages in order using this same `-m` form
+internally.)
 
 **Expected Output**:
 ```
@@ -124,12 +169,14 @@ Output files:
 
 ### Phase 2: Base Model Training
 
-**Script**: [src/2_train_base.py](src/2_train_base.py)
+**Script**: [src/pipeline/2_train_base.py](src/pipeline/2_train_base.py)
 
-**Purpose**: Train XGBoost model on pre-COVID data with MLflow tracking.
+**Purpose**: Train XGBoost model on pre-COVID data (13 leakage-free features) with MLflow tracking.
+
+Run as a module (see Phase 1 above for why — verified, exit 0):
 
 ```bash
-python src/2_train_base.py
+python -m src.pipeline.2_train_base
 ```
 
 **Expected Output**:
@@ -143,37 +190,49 @@ python src/2_train_base.py
 
 BASE MODEL TRAINING COMPLETED SUCCESSFULLY
 
-Model Performance Summary:
-  Training MAE:   7,842.34
-  Validation MAE: 9,156.78
-  Validation R²:  0.8734
+Model Performance Summary (leakage-free, 13 features, best_iteration 172):
+  Training MAE:   1,969.11
+  Validation MAE: 4,603.01
+  Validation R²:  0.6926
 
 Model saved to: models\base_model.json
 
-To view MLflow UI, run: mlflow ui
+To view MLflow UI, run: MLFLOW_ALLOW_FILE_STORE=true mlflow ui
 ```
 
 **Verification**:
 - `models/base_model.json` exists
-- Validation MAE should be < 15,000
+- Validation MAE should be < 15,000 (actual: 4,603.01)
 - Feature importance plot: `reports/feature_importance.png`
 
 **View MLflow Dashboard**:
+
+Plain `mlflow ui` fails against the pinned `mlflow==3.14.0` with a "filesystem tracking backend
+... is in maintenance mode" error, because the local `mlruns/` file store now requires an explicit
+opt-out (or a database backend) to serve. Verified working (reaches "Uvicorn running on
+http://127.0.0.1:...", exit via Ctrl+C):
+
 ```bash
-mlflow ui
+MLFLOW_ALLOW_FILE_STORE=true mlflow ui
 ```
-Then open [http://localhost:5000](http://localhost:5000) in your browser.
+
+Then open [http://localhost:5000](http://localhost:5000) in your browser. (The long-term fix is a
+database backend, e.g. `mlflow ui --backend-store-uri sqlite:///mlflow.db` — not set up in this
+repository.)
 
 ---
 
 ### Phase 3: Drift Detection
 
-**Script**: [src/3_detect_drift.py](src/3_detect_drift.py)
+**Script**: [src/pipeline/3_detect_drift.py](src/pipeline/3_detect_drift.py)
 
-**Purpose**: Detect distribution shift between pre-COVID and COVID periods.
+**Purpose**: Detect distribution shift between pre-COVID and COVID periods across the 13
+model-input features (target `demand` drift is evaluated separately).
+
+Run as a module (see Phase 1 above for why — verified, exit 0):
 
 ```bash
-python src/3_detect_drift.py
+python -m src.pipeline.3_detect_drift
 ```
 
 **Expected Output**:
@@ -187,7 +246,7 @@ DRIFT DETECTION COMPLETED SUCCESSFULLY
 
 Summary:
   Severity: RED
-  Drifted Features: 8
+  Drifted Features: 11 of 13 (84.6%)
   Target Drift: True
   Retraining Required: True
 
@@ -198,20 +257,22 @@ Status file: drift_status.json
 ```
 
 **Verification**:
-- `drift_status.json` shows `retrain_required: true`
-- Open `reports/drift_report_<timestamp>.html` in browser for interactive visualization
+- `drift_status.json` shows `retrain_required: true`, `n_drifted_features: 11`, `target_drift: true`
+- Open `reports/drift_report_20260720_004220.html` in browser for interactive visualization
 - Expected: RED alert (COVID significantly shifted demand patterns)
 
 ---
 
 ### Phase 4: Self-Healing Retraining
 
-**Script**: [src/4_retrain.py](src/4_retrain.py)
+**Script**: [src/pipeline/4_retrain.py](src/pipeline/4_retrain.py)
 
-**Purpose**: Fine-tune base model on Q1 2020 data via transfer learning.
+**Purpose**: Fine-tune base model on Q1 2020 data via warm-start transfer learning.
+
+Run as a module (see Phase 1 above for why — verified, exit 0):
 
 ```bash
-python src/4_retrain.py
+python -m src.pipeline.4_retrain
 ```
 
 **Expected Output**:
@@ -225,36 +286,37 @@ python src/4_retrain.py
 [7/8] Comparing models and making deployment decision...
 [8/8] Deploying model and logging to MLflow...
 
-MODEL COMPARISON
-Parent Model MAE: 14,567.23
-Child Model MAE:  10,234.56
-Improvement:      29.74%
+MODEL COMPARISON (May-Oct 2020 hold-out, 159 rows)
+Parent Model MAE: 5,789.13
+Child Model MAE:  4,006.91
+Improvement:      30.79%
 
-✓ DECISION: Deploy CHILD model (improvement: 29.74%)
+✓ DECISION: Deploy CHILD model (improvement: 30.79%)
 
 RETRAINING PIPELINE COMPLETED SUCCESSFULLY
 
 Deployment Summary:
-  Selected Model: CHILD
-  Improvement: 29.74%
+  Selected Model: CHILD (v2.0_covid_adapted)
+  Improvement: 30.79%
   Production Model: models\production_model.json
 ```
 
 **Verification**:
-- `models/production_model.json` exists (deployed model)
-- Child model should show 10-30% improvement
+- `models/production_model.json` and `models/production_metadata.json` exist
+- `models/production_metadata.json` → `"deployed_model": "child"`, `"model_version": "v2.0_covid_adapted"`
+- Actual result: 30.79% MAE improvement on the untouched May-Oct 2020 hold-out (`>= 5.0%` promotion gate)
 - Check MLflow UI for parent-child run linking
 
 ---
 
 ### Phase 5: Model Serving API
 
-**Script**: [src/app.py](src/app.py)
+**Script**: [src/api/app.py](src/api/app.py)
 
 **Purpose**: Serve model via FastAPI REST API.
 
 ```bash
-uvicorn src.app:app --host 0.0.0.0 --port 8000 --reload
+uvicorn src.api.app:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 **Expected Output**:
@@ -292,6 +354,9 @@ curl http://localhost:8000/health
 
 ### Make a Prediction
 
+All six market/weather fields below are **required** — the API never invents defaults for
+prediction-time inputs (see `src/api/app.py`).
+
 ```bash
 curl -X POST http://localhost:8000/predict \
   -H "Content-Type: application/json" \
@@ -302,17 +367,22 @@ curl -X POST http://localhost:8000/predict \
     "solar_exposure": 15.0,
     "rainfall": 0.0,
     "school_day": "Y",
-    "holiday": "N"
+    "holiday": "N",
+    "RRP": 45.0,
+    "RRP_positive": 45.0,
+    "RRP_negative": 0.0,
+    "frac_at_neg_RRP": 0.0
   }'
 ```
 
-**Expected Response**:
+**Actual response** (reproduced locally against the committed `models/production_model.json`
+via `fastapi.testclient.TestClient`, 2026-07-25):
 ```json
 {
-  "predicted_demand": 125340.56,
+  "predicted_demand": 118289.23,
   "model_version": "v2.0_covid_adapted",
-  "timestamp": "2026-01-28T12:34:56.789Z",
-  "features_used": 15
+  "timestamp": "2026-07-25T10:44:59.790885+00:00",
+  "features_used": 13
 }
 ```
 
@@ -329,7 +399,11 @@ data = {
     "solar_exposure": 15.0,
     "rainfall": 0.0,
     "school_day": "Y",
-    "holiday": "N"
+    "holiday": "N",
+    "RRP": 45.0,
+    "RRP_positive": 45.0,
+    "RRP_negative": 0.0,
+    "frac_at_neg_RRP": 0.0
 }
 
 response = requests.post(url, json=data)
@@ -340,13 +414,79 @@ print(response.json())
 
 ## Expected Performance Metrics
 
-| Metric | Target | Acceptance Criteria |
-|--------|--------|---------------------|
-| Base Model Val MAE | 8,000-12,000 | < 15,000 |
-| Base Model Val R² | > 0.85 | > 0.70 |
-| Child Model Improvement | 10-30% | > 5% |
-| Drift Features Count | 6-10 | > 5 (RED alert) |
-| API Latency (p95) | < 100ms | < 200ms |
+Actual values are read from **`models/metrics_summary.json`**, a committed JSON artifact whose
+values are copied exactly from `PHASE2_CRITICAL_REPAIR.md`'s leakage-free metrics tables (base
+model val MAE/R², best_iteration, parent/child hold-out MAE, improvement %, deployed model) — this
+is the machine-readable source of truth for these numbers, rather than markdown prose alone.
+Feature/drift counts additionally cross-check against `models/model_metadata.json`,
+`models/production_metadata.json`, and `reports/drift_report_20260720_004220.json`. API latency
+has not been benchmarked; it remains a target only.
+
+| Metric | Target | Acceptance Criteria | Actual (leakage-free run) |
+|--------|--------|---------------------|----------------------------|
+| Base Model Val MAE | 8,000-12,000 | < 15,000 | 4,603.01 (meets) |
+| Base Model Val R² | > 0.85 | > 0.70 | 0.6926 (below acceptance criteria) |
+| Child Model Improvement | 10-30% | > 5% | 30.79% (meets) |
+| Drift Features Count | 6-10 | > 5 (RED alert) | 11 of 13 model-input features (meets) |
+| API Latency (p95) | < 100ms | < 200ms | not yet measured |
+
+---
+
+## SQL Analytics Layer
+
+An additive, read-only analytics layer over the already-processed pipeline data — no pipeline,
+model, or serving code is touched by any of this. Three steps, run in order:
+
+### Step 1: Build the warehouse
+
+```bash
+python sql/build_warehouse.py
+```
+
+Generates **`sql/warehouse.duckdb`**. This is a **generated artifact, not committed to the
+repo** — it's rebuilt from the committed CSVs (`data/reference/train_base.csv`,
+`data/current/production_stream.csv`) every time you run this script, and is safe to re-run at
+any point (it drops and recreates every table). Produces a star schema of ~2,106 rows:
+
+- `fact_daily_demand` — `date`, `actual_demand`
+- `dim_date` — `date`, `year`, `month`, `day_of_week`, `is_weekend`, `period_label`, `school_day`, `holiday`
+- `dim_weather` — `date`, `min_temperature`, `max_temperature`, `solar_exposure`, `rainfall`
+
+### Step 2: Run the analyst queries
+
+```bash
+python sql/run_queries.py
+```
+
+Runs the queries in `sql/queries.sql` (monthly demand trend, reference-vs-current comparison,
+drift-period slice, weekend-vs-weekday demand) against `sql/warehouse.duckdb` and prints, for
+each one, which committed artifact its numbers reconcile to.
+
+### Step 3: Launch the dashboard
+
+```bash
+streamlit run dashboard/app.py
+```
+
+Opens a 3-tab dashboard at the URL Streamlit prints (default
+[http://localhost:8501](http://localhost:8501)), reading only from `sql/warehouse.duckdb` and the
+committed `data/metadata.json` / `models/metrics_summary.json` / `drift_status.json` /
+`models/production_metadata.json` — nothing hardcoded. Tabs: **Demand Overview** (monthly trend,
+reference vs current period, key stats), **Forecast Accuracy** (hold-out MAE/improvement from
+`models/metrics_summary.json` — there is no per-row forecast in the committed data, so this is
+hold-out evaluation, not a per-row actual-vs-predicted chart), and **Drift & Governance** (drifted
+feature count, target drift, severity, and the parent/child promotion decision).
+
+**Both Step 2 and Step 3 require Step 1 to have been run first** — `sql/warehouse.duckdb` doesn't
+exist until `build_warehouse.py` creates it, and since it isn't committed to the repo, this is true
+on every fresh clone. Running `run_queries.py` or `streamlit run dashboard/app.py` before Step 1
+fails immediately with a clear missing-database error rather than a confusing downstream traceback.
+
+**Dev setup**: `duckdb` and `streamlit` are dev/presentation dependencies (not runtime serving
+dependencies), pinned in `requirements-dev.txt`:
+```bash
+pip install -r requirements-dev.txt   # adds duckdb + streamlit on top of requirements.txt
+```
 
 ---
 
@@ -389,13 +529,14 @@ print(response.json())
 
 ### Issue: MLflow UI not loading
 
-**Solution**:
+**Solution**: Plain `mlflow ui` fails against the pinned `mlflow==3.14.0` (file-store maintenance
+mode) unless `MLFLOW_ALLOW_FILE_STORE=true` is set:
 ```bash
-# Navigate to project directory
-cd c:\Users\sreya\OneDrive\Desktop\Mlops
+# Navigate to the repository root
+cd /path/to/Mlops
 
 # Start MLflow UI
-mlflow ui --host 0.0.0.0 --port 5000
+MLFLOW_ALLOW_FILE_STORE=true mlflow ui --host 0.0.0.0 --port 5000
 ```
 
 ### Issue: API returns 503 Service Unavailable

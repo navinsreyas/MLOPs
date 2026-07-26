@@ -4,7 +4,16 @@ This is the file I read before an interview or before touching this repo again a
 six months. It explains every source file's real code, the whole architecture, and
 why each decision was made. Numbers quoted here come from the actual artifacts in the
 repo (`data/metadata.json`, `models/*.json`, `drift_status.json`, `mlruns/`), not from
-the illustrative numbers in `README.md` — where those two disagree, I say so.
+illustrative placeholders — where a number can't be traced to a committed artifact, I
+say so instead of guessing.
+
+**2026-07-20 leakage repair (read this before anything else below):** the pipeline
+originally had exact target leakage — two source columns, `demand_pos_RRP` and
+`demand_neg_RRP`, summed to the target `demand` for every row and were being fed to the
+model as features. That was found, the leakage columns were excluded from the model
+contract, the model was retrained end to end, and every number in this file now reflects
+that corrected, leakage-free run. Full before/after detail is in
+`PHASE2_CRITICAL_REPAIR.md` at the repo root.
 
 ---
 
@@ -22,23 +31,31 @@ distribution, and decides on its own whether to retrain.** It:
    promotes the new model to production if it beats the old one by at least 5% on a held-out set.
 5. Serves whichever model won through a FastAPI `/predict` endpoint.
 
-The target variable is `demand` (daily electricity demand). The model has exactly **15
-features** (`models/model_metadata.json` → `"n_features": 15`).
+The target variable is `demand` (daily electricity demand). The model has exactly **13
+leakage-free features** (`models/model_metadata.json` → `"n_features": 13`). Two source
+columns, `demand_pos_RRP` and `demand_neg_RRP`, are analytical decompositions that sum to
+`demand` for every row; they are excluded from the model, drift, and serving contract by
+`src/features.py` and remain in raw/processed data for auditability only.
 
-What actually happened on the last real run (this matters — the README shows different,
-illustrative numbers):
+What actually happened on the last real (post-repair) run:
 
-- Base model validation: **val MAE 665.87, val R² 0.9902** (MLflow run `base_model_2015_2019`,
-  `mlruns/.../24c92b76.../metrics/val_mae`, `val_r2`).
-- Drift: **severity RED, 14 drifted features (87.5%), target_drift false, retrain_required true**
-  (`drift_status.json`).
-- Retrain decision: parent hold-out MAE **1006.15**, child hold-out MAE **977.62**,
-  improvement **2.84%** → below the 5.0% threshold → **parent retained**
-  (`mlruns/.../106147ce.../metrics/improvement_pct`; `models/production_metadata.json` →
-  `"deployed_model": "parent"`, `"child_model_path": null`).
+- Base model validation: **val MAE 4,603.01, val R² 0.6926** (best_iteration 172,
+  `models/model_metadata.json`; full train/val metrics in `PHASE2_CRITICAL_REPAIR.md`).
+- Drift: **severity RED, 11 of 13 model-input features drifted (84.6%), target_drift true,
+  retrain_required true** (`drift_status.json`; target measured separately from feature
+  drift, Wasserstein distance 0.2435 against a 0.1 threshold).
+- Retrain decision: parent hold-out MAE **5,789.13**, child hold-out MAE **4,006.91**,
+  improvement **30.79%** → at or above the 5.0% threshold → **child promoted**
+  (`models/production_metadata.json` → `"deployed_model": "child"`,
+  `"model_version": "v2.0_covid_adapted"`, `"child_model_path": "models\\child_model.json"`).
 
-So the self-healing system's real-world verdict was "the fine-tuned child is not
-convincingly better, keep the incumbent." That is the system working correctly, not failing.
+So the self-healing system's real-world verdict was "the fine-tuned child is convincingly
+better on the untouched hold-out — promote it." The 21-test suite (`pytest`, collected 21 /
+passed 21 / failed 0 / skipped 0 in a dependency-complete environment) imports the real
+production modules (`src.features`, `src.api.app`, `src.pipeline.3_detect_drift`, etc.),
+including a regression test that reads the committed
+`reports/drift_report_20260720_004220.json` and asserts the 11/13 + target-drift-true
+result above.
 
 ---
 
@@ -88,11 +105,11 @@ Here is a single full pipeline run, naming the real functions and the data hande
      columns) and checks every name in `EXPECTED_COLUMNS` is present.
    - `clean_data(df)` forward-fills missing `min_temperature` and sorts by date.
    - `split_by_time(df_clean, '2020-01-01')` returns `(reference_df, current_df)` —
-     `<= 2020-01-01` vs `> 2020-01-01`.
+     `< 2020-01-01` vs `>= 2020-01-01`.
    - `validate_split(...)` asserts the two never overlap.
-   - `save_datasets(...)` writes `data/reference/train_base.csv` (1827 rows) and
-     `data/current/production_stream.csv` (279 rows); `save_metadata(...)` writes
-     `data/metadata.json`.
+   - `save_datasets(...)` writes `data/reference/train_base.csv` (1,826 rows, 2015-01-01 to
+     2019-12-31) and `data/current/production_stream.csv` (280 rows, 2020-01-01 to
+     2020-10-06); `save_metadata(...)` writes `data/metadata.json`.
 
 3. **`2_train_base.py` → `main()`**:
    - `load_and_split_data(TRAIN_DATA_PATH, '2019-10-01')` reads `train_base.csv`, calls
@@ -322,7 +339,8 @@ def save_metadata(reference_df, current_df, imputed_count) -> None:
 Every count is wrapped in `int(...)` because `len()` on a pandas object can return numpy
 integer types, which `json.dump` cannot serialize — a classic, easy-to-miss serialization bug.
 The metadata file is the human-and-machine audit record of what the split produced; the real
-values it captured are `reference_samples: 1827`, `current_samples: 279`, `total_samples: 2106`.
+values it captured are `reference_samples: 1826`, `current_samples: 280`, `total_samples: 2106`
+(`data/metadata.json`).
 
 ```python
 def main():
@@ -505,11 +523,13 @@ def evaluate_model(model, X, y, dataset_name="Dataset") -> Dict[str, float]:
 ```
 
 Four metrics, each chosen for a reason: MAE is the headline (same units as demand, robust to
-outliers), RMSE punishes large errors, MAPE expresses error as a percentage (note the `* 100` —
-so the stored value `val_mape = 0.61` means 0.61%), R² shows explained variance. The real base
-run logged **train MAE 164.21 / R² 0.9997** and **val MAE 665.87 / R² 0.9902** (from
-`mlruns/.../24c92b76.../metrics/`). The train/val gap (164 vs 666) is the honest signal of some
-overfitting, which is exactly why the validation hold-out exists.
+outliers), RMSE punishes large errors, MAPE expresses error as a percentage, R² shows explained
+variance. The real leakage-free base run (13 features, `demand_pos_RRP`/`demand_neg_RRP`
+excluded) logged **train MAE 1,969.11 / R² 0.9640** and **val MAE 4,603.01 / R² 0.6926**
+(`PHASE2_CRITICAL_REPAIR.md`; `best_iteration: 172` in `models/model_metadata.json`). The
+train/val gap is the honest signal of some overfitting, which is exactly why the validation
+hold-out exists — and the val R² (0.6926) sits below this project's own 0.70 acceptance
+criterion, which is worth stating plainly rather than rounding up.
 
 ```python
 def plot_feature_importance(model, feature_names, output_path, top_n=15) -> None:
@@ -675,42 +695,61 @@ raises `AttributeError`. Under the hood Evidently uses the KS test for numerical
 
 ```python
 def extract_drift_metrics(report: Report) -> Dict:
+    """Extract drift metrics by identity rather than list position."""
     report_dict = report.as_dict()
-    data_drift = report_dict['metrics'][0]['result']
-    target_drift = report_dict['metrics'][1]['result']
-    drift_info = {
-        'dataset_drift': data_drift.get('dataset_drift', False),
-        'n_drifted_features': data_drift.get('number_of_drifted_columns', 0),
-        'share_drifted_features': data_drift.get('share_of_drifted_columns', 0.0),
-        'target_drift_detected': target_drift.get('drift_score', 0) > 0.5
-    }
-    return drift_info
+    metrics = report_dict.get('metrics', [])
+
+    data_metrics = [m for m in metrics if m.get('metric') == 'DatasetDriftMetric']
+    drift_tables = [m for m in metrics if m.get('metric') == 'DataDriftTable']
+    target_metrics = [
+        m for m in metrics
+        if m.get('metric') == 'ColumnDriftMetric'
+        and m.get('result', {}).get('column_name') == TARGET_COLUMN
+    ]
+    # each list is asserted to have exactly one entry (raises otherwise) — omitted here
+    ...
 ```
 
-The report is flattened to a dict and read **positionally**: `metrics[0]` is assumed to be the
-data-drift result and `metrics[1]` the target-drift result, matching the order they were added in
-`generate_drift_report`. `.get(..., default)` everywhere means a missing key degrades to a safe
-default instead of a `KeyError`. `target_drift_detected` thresholds the target `drift_score` at
-`> 0.5`. On the real run this produced `n_drifted_features = 14`, `share = 0.875`, and
-`target_drift = false` (`drift_status.json`).
+**This replaced a CRITICAL bug** (see `PHASE2_CRITICAL_REPAIR.md`). The original version read
+the report **positionally** — `metrics[0]` assumed to be the data-drift result, `metrics[1]` the
+target-drift result — and thresholded the target's raw `drift_score` at an arbitrary `> 0.5`
+instead of using Evidently's own `drift_detected` flag. In the actual saved report, `metrics[1]`
+is `DataDriftTable`, not the target result, so the old code silently read the wrong metric and
+produced a false `target_drift: false`.
+
+The corrected version finds each metric **by its `metric` name and, for the target, by
+`column_name == 'demand'`** — order-independent, and raises loudly (rather than defaulting to a
+wrong answer) if zero or more than one match is found. It also excludes the target column from
+`MODEL_FEATURE_NAMES` when computing feature-level drift, so the feature count is 13 model inputs,
+not 13 features + the target mixed together. On the corrected real run this produces
+`n_drifted_features = 11` (of 13 model inputs, 84.6%) and `target_drift_detected = True`
+(Wasserstein distance 0.2435 against a 0.1 threshold) — both asserted directly against the
+committed `reports/drift_report_20260720_004220.json` by
+`tests/test_drift_and_promotion.py::test_committed_evidently_report_extracts_target_drift_true`.
 
 ```python
-def determine_drift_severity(n_drifted_features, target_drift) -> Tuple[str, bool]:
+def determine_drift_severity(n_drifted_features: int, target_drift: bool) -> Tuple[str, bool]:
     if n_drifted_features <= DRIFT_THRESHOLD_GREEN and not target_drift:
         severity, retrain_required = "GREEN", False
-    elif (DRIFT_THRESHOLD_GREEN < n_drifted_features <= DRIFT_THRESHOLD_RED) or target_drift:
-        severity, retrain_required = "YELLOW", True
-    else:
+    elif n_drifted_features > DRIFT_THRESHOLD_RED and target_drift:
         severity, retrain_required = "RED", True
+    else:
+        severity, retrain_required = "YELLOW", True
     return severity, retrain_required
 ```
 
-The three-band logic, traced on the real numbers (`n=14`, `target_drift=False`): the GREEN branch
-needs `n <= 2` → false; the YELLOW branch needs `2 < n <= 5` (false, 14 > 5) *or* target drift
-(false) → false; so it falls to the `else` → **RED, retrain required**. The design intent
-(docstring) is to avoid overreacting to noise: one feature drifting a little should not trigger a
-full retrain. A subtle property: any target drift alone forces at least YELLOW, even with zero
-drifted features, because target drift is the thing that most reliably degrades a model.
+This truth table was also corrected as part of the leakage repair. The pre-repair version made
+*any* target drift force YELLOW regardless of feature-drift count, and only reached RED when more
+than five features drifted **without** target drift — the opposite of the intent documented in
+its own comments ("RED = significant feature shift *and* target drift"). The corrected version
+requires both conditions together for RED (`n_drifted_features > 5 AND target_drift`), matches the
+documented intent, and is covered by a parametrized truth-table test in
+`tests/test_drift_and_promotion.py`.
+
+Traced on the real numbers (`n=11`, `target_drift=True`): GREEN needs `n <= 2 and not
+target_drift` → false; RED needs `n > 5 and target_drift` → `11 > 5` and `True` → **true** →
+**RED, retrain required**. The design intent (docstring) is to avoid overreacting to noise: one
+feature drifting a little, with no target drift, should not trigger a full retrain.
 
 ```python
 def save_reports(report, drift_info, severity, retrain_required) -> None:
@@ -744,19 +783,25 @@ because it represents "current state."
   but the thresholds (2 and 5) are arbitrary constants needing tuning per dataset.
 - Both HTML and JSON outputs → rejected JSON-only → trade-off: HTML costs render time but gives
   the human-readable artifact that sells the project in a demo.
-- Reading the report positionally (`metrics[0]`, `metrics[1]`) → rejected searching by metric
-  name → trade-off: simpler, but breaks the instant someone reorders the presets.
+- Reading the report **by metric identity** (`metric == 'DatasetDriftMetric'`, and for the target
+  `metric == 'ColumnDriftMetric' and column_name == 'demand'`) → rejected positional indexing
+  (the original, buggy approach) → trade-off: a few more lines, but immune to preset reordering
+  and it raises loudly instead of silently reading the wrong metric.
 
-**Gotchas / bugs:**
+**Gotchas / bugs (still open):**
 - `from evidently.legacy.*` couples this file to Evidently's v0.7.x layout, yet `requirements.txt`
   pins `evidently>=0.2.0`. On an actual 0.2.0 install the `legacy` namespace does not exist and
-  these imports `ImportError`. The floor in requirements is effectively wrong for this code.
-- `extract_drift_metrics` indexes `metrics[0]`/`metrics[1]` positionally — fragile to any change
-  in preset order in `generate_drift_report`.
-- The paths inside the committed `drift_status.json` point at
-  `C:\Users\sreya\OneDrive\Desktop\Mlops\...`, but the repo now lives under
-  `OneDrive\Documents\Projects\Mlops`. The project was moved after that run, so generated
-  absolute paths in older artifacts are stale.
+  these imports `ImportError`. The floor in requirements is effectively wrong for this code —
+  unfixed as of `PHASE2_CRITICAL_REPAIR.md` (M4).
+
+**Fixed in the 2026-07-20 leakage repair (kept here for history):**
+- `extract_drift_metrics` used to index `metrics[0]`/`metrics[1]` positionally and threshold the
+  target's raw `drift_score` at an arbitrary `> 0.5` — see the corrected implementation above.
+- The committed root-level `drift_status.json` used to contain a stale machine-specific absolute
+  path from before the repo was moved to its current location. The current `drift_status.json`
+  contains only relative paths (`reports\drift_report_...`). The old, leakage-contaminated run —
+  including its stale absolute paths — is preserved unmodified for audit history under
+  `outputs/invalidated_target_leakage_run/`.
 
 ---
 
@@ -898,9 +943,13 @@ def compare_and_select(parent_metrics, child_metrics) -> Tuple[str, float, bool]
 
 The promotion rule. `improvement_pct` is the relative MAE reduction. Three outcomes: ≥5% → deploy
 child; between 0% and 5% → keep parent (the gain is real but too small to trust over noise);
-≤0% → keep parent (child is worse). On the real run: parent MAE `1006.15`, child MAE `977.62`,
-improvement `2.84%` → the middle branch fired → **PARENT retained**. This is the documented,
-correct behavior, and it is why `production_metadata.json` says `"deployed_model": "parent"`.
+≤0% → keep parent (child is worse). On the corrected leakage-free run: parent hold-out MAE
+`5,789.13`, child hold-out MAE `4,006.91`, improvement `30.79%` → the first branch fired →
+**CHILD promoted**. This is the documented, correct behavior, and it is why
+`production_metadata.json` says `"deployed_model": "child"`,
+`"model_version": "v2.0_covid_adapted"`. (The pre-repair, leakage-contaminated run had produced a
+different, much smaller improvement that fell in the middle branch and retained the parent — see
+`PHASE2_CRITICAL_REPAIR.md` for why that number was never trustworthy in the first place.)
 
 ```python
 def deploy_model(base_model, child_model, deploy_child) -> None:
@@ -957,8 +1006,9 @@ records the deployment decision. Those are two different facts and the code keep
 - Lower LR 0.01 for fine-tune → rejected reusing 0.05 → trade-off: gentler adaptation, less
   forgetting, but slower to move if the shift is large.
 - 5% promotion gate → rejected "deploy any improvement" → trade-off: protects production from
-  noise-driven churn, but can reject a genuine-but-small improvement (which is exactly what
-  happened: 2.84% real gain was discarded).
+  noise-driven churn, but can reject a genuine-but-small improvement below the gate. On the
+  corrected leakage-free run the child cleared the gate comfortably (30.79% ≥ 5.0%) and was
+  promoted; the gate's cost — discarding a smaller-but-real gain — was not paid this run.
 
 **Gotchas / bugs:**
 - The two `else`/`elif` branches in `compare_and_select` return identical tuples — both keep the
@@ -982,7 +1032,7 @@ quietly wrong.
 `models/production_model.json` and `models/production_metadata.json` (Stage 4's outputs). Run by
 `uvicorn src.api.app:app` (locally or via the Dockerfile). Imports FastAPI, pydantic, xgboost.
 
-**Full annotated code:**
+**Full annotated code (post-repair — corrected 2026-07-20, see `PHASE2_CRITICAL_REPAIR.md`):**
 
 ```python
 class PredictionRequest(BaseModel):
@@ -994,24 +1044,27 @@ class PredictionRequest(BaseModel):
     school_day: str = Field(..., description="School day flag (Y/N)")
     holiday: str = Field(..., description="Holiday flag (Y/N)")
 
-    RRP: Optional[float] = Field(default=50.0, description="Reserve Reliability Price")
-    demand_pos_RRP: Optional[float] = Field(default=100000.0)
-    RRP_positive: Optional[float] = Field(default=50.0)
-    demand_neg_RRP: Optional[float] = Field(default=0.0)
-    RRP_negative: Optional[float] = Field(default=0.0)
-    frac_at_neg_RRP: Optional[float] = Field(default=0.0, ge=0, le=1)
+    # Market fields are required: serving must never invent prediction-time values.
+    RRP: float = Field(..., description="Regional Reference Price")
+    RRP_positive: float = Field(..., ge=0, description="Mean positive price")
+    RRP_negative: float = Field(..., le=0, description="Mean negative price")
+    frac_at_neg_RRP: float = Field(..., ge=0, le=1)
 ```
 
-Pydantic enforces the input contract at the edge, so bad data is rejected with a 422 before it
-ever reaches the model. The bound `ge=-50, le=60` on temperatures and `ge=0` on rainfall/solar
-encode physical plausibility. The split between required weather/calendar fields and *optional*
-pricing fields is the **Domain Bridge**: the comment (line 45) explains downstream systems may
-not have real-time electricity prices, so the six `RRP`/`demand_*` features default to typical
-values (`RRP=50.0`, `demand_pos_RRP=100000.0`, etc.). `frac_at_neg_RRP` is bounded `[0, 1]`
-because it is a fraction.
+This schema is the single biggest behavioral change from the pre-repair version. The old schema
+had *six* pricing/leaked fields, all `Optional` with fabricated defaults (`demand_pos_RRP=100000.0`
+among them) — two of those six were literally the leakage columns `demand_pos_RRP`/
+`demand_neg_RRP`, so the old API was quietly asking callers for the answer and defaulting to a
+guess when they didn't provide it. The corrected schema has **10 required fields, no leaked
+columns, no defaults for market data**: if a caller doesn't have real `RRP`/`RRP_positive`/
+`RRP_negative`/`frac_at_neg_RRP` values, the request is rejected with 422 rather than silently
+substituting a number that could bias the prediction. The bound `ge=-50, le=60` on temperatures
+and `ge=0` on rainfall/solar encode physical plausibility; `RRP_negative` is bounded `le=0` because
+it is defined as a mean of negative prices.
 
 ```python
-    @validator('date')
+    @field_validator('date')
+    @classmethod
     def validate_date(cls, v):
         try:
             datetime.strptime(v, '%Y-%m-%d')
@@ -1019,38 +1072,42 @@ because it is a fraction.
         except ValueError:
             raise ValueError("Date must be in YYYY-MM-DD format")
 
-    @validator('school_day', 'holiday')
+    @field_validator('school_day', 'holiday')
+    @classmethod
     def validate_binary(cls, v):
         if v not in ['Y', 'N']:
             raise ValueError("Must be 'Y' or 'N'")
         return v
+
+    @model_validator(mode='after')
+    def validate_temperature_range(self):
+        if self.min_temperature > self.max_temperature:
+            raise ValueError("min_temperature must not exceed max_temperature")
+        return self
 ```
 
-Custom validators catch what `Field` constraints can't: that the date string actually parses
-(so `2021-02-29` is rejected, not silently mishandled), and that the binary flags are exactly
-`Y`/`N` (matching the `== 'Y'` encoding used everywhere). Validating here means the encoding step
-downstream can assume clean inputs.
+Custom validators catch what `Field` constraints can't: that the date string actually parses (so
+`2021-02-29` is rejected, not silently mishandled), that the binary flags are exactly `Y`/`N`, and
+— new in the repair — a cross-field check that `min_temperature` never exceeds `max_temperature`.
+These use Pydantic v2's `@field_validator`/`@model_validator` (the v1 `@validator` idiom is gone,
+so there's no more version-mismatch warning against `requirements.txt`'s `pydantic>=2.0.0` floor).
 
 ```python
+from src.features import MODEL_FEATURE_NAMES, build_feature_frame
+
 class ModelManager:
     def __init__(self):
         self.model: Optional[xgb.Booster] = None
         self.model_version: Optional[str] = None
         self.loaded_at: Optional[str] = None
-        self.feature_names = [
-            'RRP', 'demand_pos_RRP', 'RRP_positive', 'demand_neg_RRP',
-            'RRP_negative', 'frac_at_neg_RRP', 'min_temperature',
-            'max_temperature', 'solar_exposure', 'rainfall',
-            'month_sin', 'month_cos', 'is_weekend',
-            'school_day_enc', 'holiday_enc'
-        ]
+        self.feature_names = list(MODEL_FEATURE_NAMES)
 ```
 
-The **singleton model manager**. The docstring states the reason: loading XGBoost on every
-request would add ~500ms latency, so the model is loaded once at startup and reused. `feature_names`
-is hardcoded here in the exact training order — the comment (line 109) warns XGBoost is
-order-sensitive. This list is the canonical 15-feature contract, and it must match
-`models/model_metadata.json`'s `feature_names` exactly (it does).
+The **singleton model manager**, unchanged in spirit (loading XGBoost on every request would add
+~500ms latency, so the model loads once at startup and is reused), but `feature_names` is no
+longer a hardcoded 15-item list living only in this file — it's imported from the same
+`src.features.MODEL_FEATURE_NAMES` tuple that training and drift detection use, so there is exactly
+one place that defines the 13-feature order, not a fifth hand-maintained copy.
 
 ```python
     def load_model(self, model_path: Path) -> None:
@@ -1058,12 +1115,13 @@ order-sensitive. This list is the canonical 15-feature contract, and it must mat
             raise FileNotFoundError(f"Production model not found: {model_path}")
         self.model = xgb.Booster()
         self.model.load_model(str(model_path))
-        if METADATA_PATH.exists():
-            with open(METADATA_PATH, 'r') as f:
-                self.model_version = json.load(f).get('model_version', 'unknown')
-        else:
-            self.model_version = 'v1.0_baseline'
-        self.loaded_at = datetime.now().isoformat()
+        if self.model.feature_names != self.feature_names:
+            actual = self.model.feature_names
+            self.model = None
+            raise RuntimeError(
+                f"Model feature contract mismatch: expected {self.feature_names}, got {actual}"
+            )
+        ...
 
     def predict(self, features: np.ndarray) -> float:
         if not self.is_loaded():
@@ -1073,51 +1131,39 @@ order-sensitive. This list is the canonical 15-feature contract, and it must mat
         return max(0.0, float(prediction))  # demand cannot be negative
 ```
 
-`load_model` reads the version string from `production_metadata.json`, falling back to
-`v1.0_baseline`. `predict` wraps the single feature vector in a list to make a one-row `DMatrix`,
-passes the named features so XGBoost aligns by name, and **clamps to 0** because negative
-electricity demand is physically impossible — a guardrail against a model extrapolating below zero
-on an odd input.
+New in the repair: `load_model` now **refuses to load** a model whose saved `feature_names` don't
+exactly match `src.features.MODEL_FEATURE_NAMES`, instead of silently loading a mismatched model
+and producing wrong predictions later. `predict` still clamps to 0 because negative electricity
+demand is physically impossible.
 
 ```python
-def engineer_features(request: PredictionRequest) -> np.ndarray:
-    date_obj = datetime.strptime(request.date, '%Y-%m-%d')
-    month = date_obj.month
-    month_sin = np.sin(2 * np.pi * month / 12)
-    month_cos = np.cos(2 * np.pi * month / 12)
-    is_weekend = 1 if date_obj.weekday() >= 5 else 0
-    school_day_enc = 1 if request.school_day == 'Y' else 0
-    holiday_enc = 1 if request.holiday == 'Y' else 0
-
-    return np.array([
-        request.RRP, request.demand_pos_RRP, request.RRP_positive,
-        request.demand_neg_RRP, request.RRP_negative, request.frac_at_neg_RRP,
-        request.min_temperature, request.max_temperature,
-        request.solar_exposure, request.rainfall,
-        month_sin, month_cos, is_weekend, school_day_enc, holiday_enc
-    ])
+def request_to_feature_array(request: PredictionRequest) -> np.ndarray:
+    """Apply the shared production feature contract to one API request."""
+    return build_feature_frame(pd.DataFrame([request.model_dump()])).to_numpy(dtype=float)[0]
 ```
 
-This is the **serving-side fifth copy** of the feature recipe, and the most dangerous one: it
-builds the array *by position*, in the exact order of `ModelManager.feature_names`. The docstring
-(line 154) says it outright — if this order ever diverges from training, predictions are silently
-wrong. The same cyclic month encoding and the same `Y→1` rule appear again. There is no shared
-function: training uses pandas DataFrames, serving builds a raw numpy array, and they are kept in
-sync only by discipline.
+This is the fix for what used to be "the serving-side fifth copy of the feature recipe, and the
+most dangerous one": there is no longer a hand-written, positional `np.array([...])` in this file
+at all. The request is converted to a one-row DataFrame and run through the exact same
+`build_feature_frame` function that training and drift detection call — training uses pandas
+DataFrames, serving now uses the same pandas DataFrame path, not a parallel numpy reimplementation.
+They can no longer drift apart by accident because they are, literally, the same function.
 
 ```python
 @app.on_event("startup")
 async def startup_event():
+    """Load once at startup while keeping readiness endpoints available on failure."""
     try:
         model_manager.load_model(PRODUCTION_MODEL_PATH)
+        logger.info("[OK] Application startup complete")
     except Exception as e:
         logger.error(f"Startup failed — model could not be loaded: {str(e)}")
-        raise
 ```
 
-Fail-fast startup: if the production model file is missing the app refuses to start, rather than
-booting and 500-ing on the first request. (`@app.on_event("startup")` is the older FastAPI
-lifecycle hook; modern FastAPI prefers a `lifespan` handler — works, but deprecated.)
+Startup no longer re-raises on failure — the app still comes up, but `/health` and `/predict` will
+correctly report 503 until a valid model is loaded, rather than the whole process refusing to
+start. (`@app.on_event("startup")` is still the older FastAPI lifecycle hook; modern FastAPI
+prefers a `lifespan` handler — deprecated but functional.)
 
 ```python
 @app.post("/predict", response_model=PredictionResponse, tags=["Prediction"])
@@ -1125,14 +1171,14 @@ async def predict(request: PredictionRequest):
     try:
         if not model_manager.is_loaded():
             raise HTTPException(status_code=503, detail="Model not loaded")
-        features = engineer_features(request)
+        features = request_to_feature_array(request)
         if len(features) != len(model_manager.feature_names):
             raise HTTPException(status_code=500, detail=f"Feature count mismatch: ...")
         prediction = model_manager.predict(features)
         return PredictionResponse(
             predicted_demand=round(prediction, 2),
             model_version=model_manager.model_version,
-            timestamp=datetime.utcnow().isoformat() + "Z",
+            timestamp=datetime.now(timezone.utc).isoformat(),
             features_used=len(features)
         )
     except HTTPException:
@@ -1142,11 +1188,10 @@ async def predict(request: PredictionRequest):
         raise HTTPException(status_code=500, detail=f"Prediction failed: {str(e)}")
 ```
 
-A defensive length check catches a feature-count mismatch (a 500, since it's a server bug, not a
-user error). The `except HTTPException: raise` re-raises the deliberate HTTP errors untouched, so
-only *unexpected* exceptions get wrapped into a generic 500 — without this, a raised 503 would be
-swallowed and re-reported as a 500. The response echoes the model version and feature count for
-traceability.
+Same defensive shape as before (length check, re-raise deliberate `HTTPException`s untouched, wrap
+only unexpected exceptions), now calling `request_to_feature_array` instead of the old hand-rolled
+`engineer_features`. Reproduced locally against the real committed `models/production_model.json`:
+`predicted_demand: 118289.23`, `model_version: v2.0_covid_adapted`, `features_used: 13`.
 
 ```python
 @app.get("/health", response_model=HealthResponse, tags=["Health"])
@@ -1156,55 +1201,47 @@ async def health():
     return HealthResponse(status="healthy", model_loaded=True, ...)
 ```
 
-`/health` returns **503** when the model isn't loaded so a load balancer or Kubernetes never
-routes traffic to an unready instance — this is what the Docker `HEALTHCHECK` curls. `/info`
-(omitted, same pattern) returns the version, load time, and full feature list for debugging.
+`/health` still returns **503** when the model isn't loaded, so a load balancer or Kubernetes never
+routes traffic to an unready instance. `/info` (same pattern) returns the version, load time, and
+full 13-name feature list for debugging.
 
 ```python
 @app.exception_handler(Exception)
 async def global_exception_handler(request, exc):
     logger.error(f"Unhandled error: {str(exc)}", exc_info=True)
-    return {"detail": "Internal server error", "error": str(exc)}
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 ```
 
-A last-resort catch-all so an unhandled exception is logged with a traceback and returns a generic
-body instead of leaking a stack trace to the caller.
+Fixed in the repair: this now returns a real `JSONResponse` with an explicit `status_code=500`,
+instead of the old plain `dict` that couldn't set a non-200 status and risked a secondary handler
+failure on a truly unhandled error.
 
 **Decisions made here:**
-- Singleton in-memory model → rejected per-request load → trade-off: ~500ms saved per call
-  (docstring), but a model update requires a process restart to take effect.
-- Hardcoded ordered `feature_names` + positional array build → rejected a shared
-  feature-engineering module → trade-off: zero import coupling between API and pipeline, but the
-  recipe is duplicated and only kept correct by hand.
-- Pydantic validation at the edge → rejected validating inside the handler → trade-off: clean
-  4xx errors for bad input, at the cost of pydantic-version coupling (see Gotchas).
-- Defaulting optional pricing features → rejected requiring all 15 inputs → trade-off: easier for
-  callers who lack price data, but those defaults are guesses that can bias predictions.
+- Singleton in-memory model → rejected per-request load → trade-off: ~500ms saved per call, but a
+  model update requires a process restart to take effect.
+- Shared `src.features.build_feature_frame` for the API's feature vector → rejected a hand-rolled,
+  positional array builder (the pre-repair approach) → trade-off: one more import, but the API can
+  no longer silently diverge from training's feature recipe.
+- Pydantic validation at the edge, all market fields required → rejected optional pricing fields
+  with fabricated defaults (the pre-repair approach) → trade-off: callers without real market data
+  now get a 422 instead of a biased guess — the correct trade for a forecasting API.
 
-**Gotchas / bugs:**
-- Uses pydantic v1 idioms (`@validator`, `class Config: schema_extra`) while `requirements.txt`
-  pins `pydantic>=2.0.0`. In pydantic v2 `@validator` is deprecated (use `@field_validator`) and
-  `schema_extra` was renamed `json_schema_extra`; they still work but emit deprecation warnings.
-- `global_exception_handler` returns a plain `dict`, not a `JSONResponse` with a status code, so
-  it cannot set a non-200 status — a subtle correctness gap for truly unhandled errors.
-- The five-way duplication of `engineer_features` across the codebase is the single biggest
-  silent-failure risk; nothing in the code enforces that the API's order matches training beyond
-  the (tautological) test in `test_feature_engineering.py`.
+**Gotchas / bugs (still open):**
+- `@app.on_event("startup")` is FastAPI's deprecated lifecycle hook; a `lifespan` context manager
+  is the modern replacement. Still functional, just emits a `DeprecationWarning`.
 
 ---
 
-## `tests/test_feature_engineering.py`
+## `tests/test_feature_engineering.py` — removed
 
-**What it is (plain English + analogy):** A spec for the math, not for the code. It proves the
-*properties* the pipeline relies on — that cyclic month encoding behaves like a calendar, that
-date parsing handles leap years, that the feature schema is 15 wide and consistent. The catch: it
-re-implements the logic locally rather than importing the real functions, so it tests the *idea*,
-not the production code.
-
-**Where it sits:** `tests/`. Discovered by `pytest` via `pytest.ini`. Adds `src/` to `sys.path`
-(line 16) but never actually imports from it. Run by `run_tests.py` / `pytest`.
-
-**Full annotated code:**
+This file no longer exists. It was a "spec for the math, not for the code": it re-implemented
+cyclic-month encoding and the feature list locally instead of importing `src/`, so its tests
+(including a literal `CANONICAL_FEATURES == CANONICAL_FEATURES` tautology) passed regardless of
+whether the production code was correct. It was removed in the 2026-07-20 repair and replaced by
+`tests/test_feature_contract.py`, `tests/test_paths_and_splits.py`,
+`tests/test_drift_and_promotion.py`, and `tests/test_api.py` — all of which import the real
+`src.features`, `src.paths`, `src.pipeline.*`, and `src.api.app` modules directly. See
+`PHASE2_CRITICAL_REPAIR.md` for the full before/after test inventory.
 
 ```python
 def compute_cyclic_month(month: int) -> tuple:
@@ -1333,11 +1370,15 @@ it confirms the Python version, that every required package imports, that the ra
 that the expected folders and scripts are present.
 
 **Where it sits:** Repo root. Called by `run_pipeline.py`'s `validate_environment()` as a
-subprocess; also runnable standalone. Imports only stdlib + lazily imports pandas.
+subprocess; also runnable standalone. Imports `REPO_ROOT`/`RAW_DATA_PATH` from `src.paths` (fixed
+in the repair — it used to compute its own, now-wrong `Path(__file__).parent`), plus stdlib and a
+lazy pandas import.
 
-**Full annotated code:**
+**Full annotated code (post-repair):**
 
 ```python
+from src.paths import RAW_DATA_PATH, REPO_ROOT
+
 def check_dependencies():
     required_packages = {
         'pandas': 'Data manipulation', 'numpy': 'Numerical computing',
@@ -1360,14 +1401,16 @@ def check_dependencies():
 
 `__import__(package)` attempts a real import so the check reflects what's actually installed, not
 what's listed in a requirements file. Note it checks `sklearn` (the import name) rather than
-`scikit-learn` (the pip name) — correct, because that's the name `import` uses.
+`scikit-learn` (the pip name) — correct, because that's the name `import` uses. Reproduced in this
+machine's default environment: `mlflow` and `evidently` reported MISSING (they aren't installed
+outside a dedicated environment), everything else reported present.
 
 ```python
 def check_scripts():
-    base_dir = Path(__file__).parent
+    base_dir = REPO_ROOT
     required_scripts = [
-        'src/1_process_data.py', 'src/2_train_base.py', 'src/3_detect_drift.py',
-        'src/4_retrain.py', 'src/app.py'
+        'src/pipeline/1_process_data.py', 'src/pipeline/2_train_base.py',
+        'src/pipeline/3_detect_drift.py', 'src/pipeline/4_retrain.py', 'src/api/app.py'
     ]
     for script in required_scripts:
         script_path = base_dir / script
@@ -1379,8 +1422,10 @@ def check_scripts():
     return all_exist
 ```
 
-This function is **stale** — see Gotchas. It looks for the scripts at `src/1_process_data.py` and
-`src/app.py`, but the real layout is `src/pipeline/1_process_data.py` and `src/api/app.py`.
+Fixed in the repair: this used to check the old flat layout (`src/1_process_data.py`, `src/app.py`)
+against `Path(__file__).parent`, which reported all five scripts MISSING and made
+`run_pipeline.py` abort before running anything unless you passed `--skip-validation`. It now
+checks the real `src/pipeline/`/`src/api/` paths against the canonical `REPO_ROOT`.
 
 ```python
 def main():
@@ -1408,19 +1453,14 @@ whether to proceed.
 
 **Decisions made here:**
 - Live `__import__` checks → rejected parsing `requirements.txt` → trade-off: reflects reality,
-  but only catches presence, not version compatibility (the evidently/pydantic mismatches slip
-  through).
+  but only catches presence, not version compatibility (the evidently/pydantic version-floor
+  mismatch, `PHASE2_CRITICAL_REPAIR.md` M4, still slips through).
 
-**Gotchas / bugs:**
-- `check_scripts` (lines 90–96) references the **old flat layout** (`src/1_process_data.py`,
-  `src/app.py`). With the current `src/pipeline/` + `src/api/` structure, this check reports all
-  five scripts MISSING and fails validation — meaning `run_pipeline.py` without `--skip-validation`
-  would abort before running anything. This is a real, currently-broken check.
-- The success message at the end (lines 152–155) also prints the old `python src/1_process_data.py`
-  / `uvicorn src.app:app` commands, which no longer match the real paths.
-- Uses Unicode `✓`/`✗`/`⚠️` in print statements; on a non-UTF-8 Windows console this can raise
-  `UnicodeEncodeError` (the pipeline scripts deliberately use `[PASS]`/`[OK]` ASCII tags instead,
-  suggesting this was a known pain point).
+**Gotchas / bugs (still open):**
+- Uses Unicode `✓`/`✗`/`⚠️` in print statements. This did not raise `UnicodeEncodeError` when
+  re-run in a PowerShell session during the 2026-07 doc repair, but the console encoding this
+  depends on is not something the script controls — treat "prints ✓/✗ cleanly" as
+  environment-dependent, not guaranteed, especially on `cmd.exe` with a non-UTF-8 code page.
 
 ---
 
@@ -1456,9 +1496,11 @@ scripts with module-level side effects (logging config, `mkdir`, `np.random.seed
 them in separate processes avoids those side effects colliding.
 
 ```python
+from src.paths import REPO_ROOT
+
 def run_pipeline(skip_validation: bool = False) -> bool:
     start_time = datetime.now()
-    base_dir = Path(__file__).parent
+    base_dir = REPO_ROOT
     if not skip_validation:
         if not validate_environment(base_dir):
             return False
@@ -1476,11 +1518,10 @@ def run_pipeline(skip_validation: bool = False) -> bool:
             return False
 ```
 
-Note these stage paths correctly point at `src/pipeline/` — so `run_pipeline.py` itself knows the
-real layout even though `validate_setup.py` does not. The loop is fail-stop: any stage returning
-False aborts the whole run, because each stage's output is the next stage's input — there is no
-point continuing past a failure. `--skip-validation` exists precisely to bypass the broken
-`validate_setup.py` check.
+`base_dir` is now `REPO_ROOT` from `src.paths` (fixed in the repair — it used to be
+`Path(__file__).parent`, which happened to be correct here only because this file itself lives at
+the repo root). The loop is fail-stop: any stage returning False aborts the whole run, because each
+stage's output is the next stage's input — there is no point continuing past a failure.
 
 ```python
 class Colors:
@@ -1497,9 +1538,11 @@ they may print literally — cosmetic only.
   goes through files) and higher process-spawn overhead.
 
 **Gotchas / bugs:**
-- If run without `--skip-validation`, it calls the broken `validate_setup.py` whose `check_scripts`
-  fails on the current layout — so the recommended invocation is effectively
-  `python run_pipeline.py --skip-validation` until `validate_setup.py` is fixed.
+- `validate_setup.py`'s `check_scripts` used to fail on the current layout, forcing
+  `--skip-validation` as the practical default invocation. That check was corrected in the
+  2026-07-20 repair (see the `validate_setup.py` section above), so `python run_pipeline.py`
+  without `--skip-validation` should now pass validation in an environment with all dependencies
+  installed — not independently re-verified end to end in this documentation pass.
 
 ---
 
@@ -1666,7 +1709,7 @@ Bakes in `models/` and `data/reference/`.
 **Full annotated code:**
 
 ```dockerfile
-FROM python:3.9-slim AS builder
+FROM python:3.11-slim AS builder
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ \
     && rm -rf /var/lib/apt/lists/*
@@ -1680,11 +1723,11 @@ need compilation, and installs everything under `--prefix=/install` so the entir
 sits in one copyable directory. `--no-cache-dir` and deleting apt lists keep the layer small.
 
 ```dockerfile
-FROM python:3.9-slim
+FROM python:3.11-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/install/bin:${PATH}" \
-    PYTHONPATH="/install/lib/python3.9/site-packages:${PYTHONPATH}"
+    PYTHONPATH="/install/lib/python3.11/site-packages:${PYTHONPATH}"
 WORKDIR /app
 COPY --from=builder /install /install
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
@@ -1702,6 +1745,8 @@ A non-root `mlops` user (uid 1000) is created and owns `/app` — least-privileg
 ```dockerfile
 COPY --chown=mlops:mlops src/api/ ./src/api/
 COPY --chown=mlops:mlops src/__init__.py ./src/__init__.py
+COPY --chown=mlops:mlops src/paths.py ./src/paths.py
+COPY --chown=mlops:mlops src/features.py ./src/features.py
 COPY --chown=mlops:mlops models/ ./models/
 COPY --chown=mlops:mlops data/reference/ ./data/reference/
 RUN mkdir -p logs reports data/current && chown -R mlops:mlops logs reports data
@@ -1713,8 +1758,13 @@ CMD ["uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000", \
      "--workers", "4", "--log-level", "info", "--access-log"]
 ```
 
-Only the API code is copied (comment line 38: pipeline scripts aren't needed to *serve*), plus the
-trained `models/` and `data/reference/`. The model is **baked into the image**, not mounted. The
+Only the API code is copied — pipeline scripts aren't needed to *serve* — plus the two new shared
+modules the API now imports (`src/paths.py`, `src/features.py`), the trained `models/`, and
+`data/reference/`. Since `src/paths.py` lives at `/app/src/paths.py` inside the image,
+`REPO_ROOT = Path(__file__).resolve().parents[1]` resolves to `/app`, which is exactly where
+`models/` and `data/` were copied — the pre-repair version of this Dockerfile copied to
+`/app/models` while the API looked for `/app/src/models`, a mismatch that's fixed by both sides now
+agreeing on `/app` as the root. The model is **baked into the image**, not mounted. The
 `HEALTHCHECK` curls `/health` — which returns 503 until the model loads, so Docker marks the
 container unhealthy until it's truly ready. `--workers 4` runs four uvicorn workers; each loads its
 own copy of the model into memory.
@@ -1729,10 +1779,16 @@ own copy of the model into memory.
   *requires* `models/production_model.json` to already exist (you must run the pipeline first).
 
 **Gotchas / bugs:**
-- `python:3.9-slim` pins Python 3.9, while `requirements.txt` floors (e.g. `pydantic>=2.0.0`) pull
-  modern libraries — fine today, but a future dep could require a newer Python than 3.9.
+- The base image was bumped from `python:3.9-slim` to `python:3.11-slim` in the repair to align
+  with the development environment; `requirements.txt` itself is still unpinned (M4, open).
 - The build will fail if `models/` or `data/reference/` are empty (fresh clone before running the
-  pipeline), since those `COPY` lines have nothing to copy.
+  pipeline), since those `COPY` lines have nothing to copy — not an issue for this repository
+  specifically, since `models/*.json` and `data/reference/*.csv` are force-committed past
+  `.gitignore` and present on a fresh clone.
+- No successful `docker build`/`docker run` has been recorded against this corrected Dockerfile on
+  any host used for this repair (Docker was unavailable during the code repair; a later
+  documentation-only pass found Docker's CLI present but its daemon not running). Treat the path
+  fixes above as statically verified, not build-verified.
 
 ---
 
@@ -1941,37 +1997,42 @@ container, removes the image, and prunes.
 
 ## Honest limitations (whole system)
 
-- **The feature recipe is copy-pasted five times** (`2_train_base.py`, `3_detect_drift.py`,
-  `4_retrain.py`, `app.py`, and re-derived in the tests). Nothing enforces they stay identical.
-  This is the highest-risk design flaw: a change in one place produces silently wrong predictions.
-- **Tests don't test the real code.** `test_feature_engineering.py` imports nothing from `src/`;
-  `test_feature_order_training_vs_serving` is a tautology (`CANONICAL_FEATURES == CANONICAL_FEATURES`).
-  Real coverage of `src/` is effectively zero. There are no tests for the API handlers, drift
-  logic, or retraining decision.
-- **`validate_setup.py` is broken** for the current layout — `check_scripts` looks for
-  `src/1_process_data.py`/`src/app.py` instead of `src/pipeline/`/`src/api/`, so default
-  `run_pipeline.py` aborts; you must pass `--skip-validation`.
+**Fixed in the 2026-07-20 leakage repair (`PHASE2_CRITICAL_REPAIR.md`) — kept here for history:**
+- ~~The feature recipe was copy-pasted five times~~ — centralized into `src/features.py`
+  (`build_feature_frame`), now imported by training, drift detection, retraining, the API, and the
+  tests. One place to change the recipe; leakage columns are structurally excluded there too.
+- ~~Tests don't test the real code~~ — the current suite (`tests/test_feature_contract.py`,
+  `tests/test_paths_and_splits.py`, `tests/test_drift_and_promotion.py`, `tests/test_api.py`, 21
+  tests total) imports `src.features`, `src.api.app`, and `src.pipeline.*` directly; the old
+  tautological, non-importing `test_feature_engineering.py` was removed.
+- ~~`validate_setup.py` looks for the old flat script paths~~ — it now imports `RAW_DATA_PATH`,
+  `REPO_ROOT` from `src.paths` and checks `src/pipeline/*.py`/`src/api/app.py`.
+- ~~README oversells the result~~ (in progress) — `README.md` was rewritten in the same pass as this
+  file to report the real leakage-free numbers (base val MAE 4,603.01, 11/13 drifted features,
+  child promoted at 30.79%) instead of the old placeholder figures.
+
+**Still open (see `PHASE2_CRITICAL_REPAIR.md` for the full remaining-findings list):**
 - **Dependency floors are inconsistent with the code.** `evidently>=0.2.0` vs `evidently.legacy.*`
-  imports; `pydantic>=2.0.0` vs v1 `@validator`/`schema_extra`. A clean install at the floors would
-  break. There is no lockfile, so reproducibility is not guaranteed.
+  imports; `pydantic>=2.0.0` vs v1 `@validator`/`schema_extra` (already migrated in `src/api/app.py`
+  to `field_validator`/`model_validator`, but the floor itself is still unpinned). There is no
+  lockfile, so reproducibility is not guaranteed.
 - **`.env.example` is decorative.** None of those variables are read by the code; all config is
   hardcoded module constants. The advertised tunability doesn't exist yet.
-- **Single-machine, file-based everything.** MLflow is a local `file:` store; `mlruns/` contains
-  machine-specific absolute paths (e.g. the old `Desktop\Mlops` location persists in
-  `drift_status.json` and `production_metadata.json`). No remote tracking, no model registry, no
-  database.
+- **Single-machine, file-based MLflow.** A local `file:` store under `mlruns/`, with a string tag
+  for parent/child linkage rather than a real parent run ID or model-registry alias. No remote
+  tracking, no registry, no rollback action. (The old machine-specific `Desktop\Mlops` absolute
+  paths are gone from the live `drift_status.json`/`production_metadata.json` — they're preserved,
+  intentionally, only inside the archived `outputs/invalidated_target_leakage_run/` history.)
 - **Scale ceiling.** The API loads the model per worker in memory and serves one prediction per
   request (no batch endpoint). Fine for a demo; a high-throughput service would want batching, a
   shared model cache, and async model reload instead of a process restart.
 - **Hardcoded domain constants** that are dataset-specific: drift boundary `2020-01-01`, validation
   start `2019-10-01`, fine-tune/validation windows, thresholds `2`/`5`/`5.0`. None are learned or
   configurable; they bake in assumptions about this specific dataset and the COVID story.
-- **Deprecated API usage** suppressed by `warnings.filterwarnings('ignore')` in three of the
-  pipeline files means real deprecation signals (pandas `fillna(method=...)`, pydantic v1) are
-  hidden until something actually breaks.
-- **The README oversells the result.** It shows a child model deployed at 29.74% improvement; the
-  real run retained the parent at 2.84% improvement. The README's metrics (e.g. val MAE 9,156.78)
-  are illustrative placeholders, not the actual run (real val MAE 665.87).
+- **Docker is unverified.** The Dockerfile's paths were corrected to match `src.paths`'s
+  repo-root resolution, but no successful `docker build`/`docker run` has been recorded on any
+  host used for this repair. Treat "containerized" as "configured," not "proven," until that
+  changes.
 
 ## Resume / interview soundbites (only what the repo supports)
 
@@ -1983,14 +2044,21 @@ container, removes the image, and prunes.
   closer than Dec–Jun)."
 - "Used time-based, leak-free splits everywhere — a fixed 2020-01-01 drift boundary and a
   2019-10-01 validation hold-out — with assertion-based split validation."
-- "Detected COVID-driven concept drift with Evidently (KS / Chi-squared tests across features and
-  target), classified into a GREEN/YELLOW/RED severity system, and emitted a machine-readable
-  `drift_status.json` that gates retraining — the real run flagged RED with 14/16 features drifted."
+- "Detected COVID-driven distribution drift with Evidently (Wasserstein distance for continuous
+  features, Jensen-Shannon for encoded binary features), classified into a GREEN/YELLOW/RED
+  severity system requiring both a feature-drift-count threshold and target drift for RED, and
+  emitted a machine-readable `drift_status.json` that gates retraining — the corrected real run
+  flagged RED with 11 of 13 model-input features drifted (target drift evaluated separately and
+  also true)."
 - "Implemented transfer-learning retraining via XGBoost warm-start (`xgb_model=`) at a reduced
   learning rate (0.01 vs 0.05) to adapt on 90 days of COVID data without catastrophic forgetting."
 - "Guarded production with an automated promotion gate: the fine-tuned child is deployed only on
-  ≥5% hold-out MAE improvement — and correctly *retained the parent* when the real improvement was
-  2.84%, demonstrating the safeguard working."
+  ≥5% hold-out MAE improvement — on the corrected leakage-free run it cleared the gate at 30.79%
+  and was promoted to production (`v2.0_covid_adapted`)."
+- "Found and fixed an exact target-leakage bug of my own making: two source columns summed to the
+  label and were being used as model features; removing them, re-deriving the 13-feature contract,
+  and re-running the full pipeline changed nearly every downstream number — documented end to end
+  in `PHASE2_CRITICAL_REPAIR.md`."
 - "Tracked every experiment in MLflow with parent/child lineage and tags; served the winning model
   through a FastAPI app with Pydantic validation, a singleton in-memory model, and 503-aware health
   checks for orchestrators."
@@ -2013,9 +2081,10 @@ container, removes the image, and prunes.
       benchmark in the repo.
 - [ ] Which features actually drove the model and which drifted under COVID? The
       `feature_importance.png` and the drift HTML exist but I should record the specific findings.
-- [ ] Why is the production model deployed as the *parent* — is keeping the pre-COVID model in
-      production for COVID-era forecasting actually acceptable, or does that 2.84% gap matter more
-      than the threshold implies?
+- [ ] The production model is now the *child* (`v2.0_covid_adapted`, 30.79% hold-out MAE
+      improvement) — is a fixed `>= 5.0%` gate on a single hold-out period the right bar, or should
+      it account for uncertainty/variance in that estimate (`PHASE2_CRITICAL_REPAIR.md` M9, still
+      open)?
 - [ ] Did I ever run this on a real schedule (cron/Airflow), or only manually? The README lists
       orchestration as a "next step," implying manual-only — confirm.
 - [ ] Were the evidently/pydantic version mismatches ever hit in practice, and what versions are

@@ -1,6 +1,11 @@
 # Smart Grid MLOps — Personal Technical Reference
-*Last updated: 2026-03-06*
+*Last updated: 2026-07-25 (updated to match the 2026-07-20 leakage repair)*
 *Purpose: Everything I need to remember about how and why this system was built*
+
+**Read `PHASE2_CRITICAL_REPAIR.md` first if you haven't:** the pipeline originally had exact
+target leakage (`demand_pos_RRP + demand_neg_RRP == demand` for every row, both fed to the model
+as features). That was fixed — the model contract is now 13 leakage-free features — and every
+number below reflects the corrected run.
 
 ---
 
@@ -50,10 +55,10 @@ df_clean['min_temperature'] = df_clean['min_temperature'].fillna(method='ffill')
 
 **What I did:**
 ```python
-# In 1_process_data.py — line ~95
+# In src/pipeline/1_process_data.py — split_by_time()
 split_ts = pd.to_datetime(split_date)
-reference_df = df[df['date'] <= split_ts].copy()  # 2015-2019
-current_df   = df[df['date'] > split_ts].copy()   # 2020+
+reference_df = df[df['date'] < split_ts].copy()   # 2015-2019
+current_df   = df[df['date'] >= split_ts].copy()  # 2020+
 ```
 
 **Why:** Random splitting would let January 2020 observations leak into training while March 2019 goes to validation. The model would "see the future" during training, making validation metrics look artificially good. In production, models are always deployed forward in time — validation should simulate that.
@@ -64,10 +69,12 @@ current_df   = df[df['date'] > split_ts].copy()   # 2020+
 
 ```json
 {
-  "processed_timestamp": "2026-01-31T12:47:38",
-  "reference_samples": 1827,
-  "current_samples": 279,
-  "split_date": "2020-01-01"
+  "processed_timestamp": "2026-07-20T00:40:24.839576",
+  "reference_samples": 1826,
+  "current_samples": 280,
+  "split_date": "2020-01-01",
+  "split_contract": "reference < split_date; current >= split_date",
+  "model_feature_count": 13
 }
 ```
 
@@ -120,25 +127,30 @@ In the (sin, cos) space:
 
 December is 8× closer to January in cyclic space than June is. The model learns seasonal continuity correctly.
 
-### Complete feature list (all 15) — why each was kept
+### Complete feature list (13, leakage-free) — why each was kept
+
+Two source columns are deliberately **excluded**: `demand_pos_RRP` and `demand_neg_RRP`. They are
+analytical decompositions that sum to the target `demand` for every row (verified on all 2,106 raw
+rows, max floating-point error `7.28e-11`) — they are not available before demand is observed, so
+using them as model inputs was exact target leakage. They remain in raw/processed data for
+auditability only; `src/features.py` structurally excludes them from the model, drift, and serving
+contract. Full leakage analysis: `PHASE2_CRITICAL_REPAIR.md`.
 
 | # | Feature | Why kept |
 |---|---------|----------|
 | 1 | `RRP` | Energy price directly influences demand (price spikes reduce industrial use) |
-| 2 | `demand_pos_RRP` | Demand during positive-price periods — baseline consumption signal |
-| 3 | `RRP_positive` | Positive price level — market stress indicator |
-| 4 | `demand_neg_RRP` | Demand during negative prices — signals excess supply events |
-| 5 | `RRP_negative` | Negative price magnitude — extreme market condition signal |
-| 6 | `frac_at_neg_RRP` | Fraction of day at negative price — solar/wind oversupply indicator |
-| 7 | `min_temperature` | Cold nights drive heating demand — strongest weather predictor |
-| 8 | `max_temperature` | Hot days drive air conditioning — summer peak demand driver |
-| 9 | `solar_exposure` | Solar panels reduce grid demand; high solar → lower demand |
-| 10 | `rainfall` | Correlated with cloud cover → reduced solar generation |
-| 11 | `month_sin` | Cyclic month encoding (see above) |
-| 12 | `month_cos` | Paired with sin — together encode unique month identity |
-| 13 | `is_weekend` | Weekends have ~10-15% lower demand (industrial shutdowns) |
-| 14 | `school_day_enc` | School days increase daytime residential patterns |
-| 15 | `holiday_enc` | Public holidays behave like Sundays for demand purposes |
+| 2 | `RRP_positive` | Positive price level — market stress indicator |
+| 3 | `RRP_negative` | Negative price magnitude — extreme market condition signal |
+| 4 | `frac_at_neg_RRP` | Fraction of day at negative price — solar/wind oversupply indicator |
+| 5 | `min_temperature` | Cold nights drive heating demand — strongest weather predictor |
+| 6 | `max_temperature` | Hot days drive air conditioning — summer peak demand driver |
+| 7 | `solar_exposure` | Solar panels reduce grid demand; high solar → lower demand |
+| 8 | `rainfall` | Correlated with cloud cover → reduced solar generation |
+| 9 | `month_sin` | Cyclic month encoding (see above) |
+| 10 | `month_cos` | Paired with sin — together encode unique month identity |
+| 11 | `is_weekend` | Weekends have lower demand (industrial shutdowns) |
+| 12 | `school_day_enc` | School days increase daytime residential patterns |
+| 13 | `holiday_enc` | Public holidays behave like Sundays for demand purposes |
 
 ---
 
@@ -194,18 +206,27 @@ That's why I use `learning_rate=0.01` for fine-tuning (vs 0.05 for base training
 
 ## 5. Drift Detection Logic (`src/pipeline/3_detect_drift.py`)
 
-### KS test explained simply
+### What Evidently actually tests (corrected — this used to say KS/Chi-squared)
 
-The Kolmogorov-Smirnov test asks: "Could these two samples have been drawn from the same distribution?"
+The installed Evidently version (0.7.x) does not default to the Kolmogorov-Smirnov/Chi-squared
+pair this section originally described. Checked directly against the committed
+`reports/drift_report_20260720_004220.json` and `drift_status.json`:
 
-It compares the cumulative distribution functions (CDFs) of two datasets. If the maximum gap between the CDFs is large, the p-value is small — the distributions are likely different. Evidently uses p < 0.05 as the drift threshold by default.
+- **Continuous features** (`RRP`, `RRP_positive`, `RRP_negative`, `frac_at_neg_RRP`,
+  `min_temperature`, `max_temperature`, `solar_exposure`, `rainfall`, `month_sin`, `month_cos`):
+  **normalized Wasserstein distance**, threshold `0.1`.
+- **Encoded binary features** (`is_weekend`, `school_day_enc`, `holiday_enc`): **Jensen-Shannon
+  distance**, threshold `0.1`.
+- **Target (`demand`)**, evaluated separately from the 13 model features: normalized Wasserstein
+  distance, score `0.2435` against threshold `0.1` → `drift_detected: true`.
 
-**Why KS for numerical, Chi-squared for categorical?**
-
-- KS test makes no assumptions about the underlying distribution (non-parametric). It works for any continuous variable — temperature, RRP, demand.
-- Chi-squared tests whether the frequency distribution of categories has changed. It's designed for count data — school_day (Y/N), holiday (Y/N).
-
-Using the wrong test (e.g., KS on categorical data) would produce meaningless p-values.
+The underlying idea is the same as KS/Chi-squared — "did the distribution of this column change
+between the reference and current period?" — just with different statistical tests than this
+section originally assumed. Wasserstein distance measures how much probability mass would need to
+move to turn one distribution into the other (no distributional assumption, works for continuous
+data); Jensen-Shannon is a symmetric divergence between two probability distributions, suited to
+the encoded binary columns. Using the wrong test for a column type would still produce a
+meaningless score.
 
 ### Green/Yellow/Red thresholds
 
@@ -271,26 +292,26 @@ Loading an XGBoost model from disk takes ~200-500ms. If I loaded the model on ev
 min_temperature: float = Field(..., ge=-50, le=60)   # Victoria's temperature range
 max_temperature: float = Field(..., ge=-50, le=60)   # physically impossible outside this
 solar_exposure: float = Field(..., ge=0)             # can't be negative
-frac_at_neg_RRP: Optional[float] = Field(default=0.0, ge=0, le=1)  # it's a fraction
+frac_at_neg_RRP: float = Field(..., ge=0, le=1)      # it's a fraction — now required, not defaulted
 ```
 
-These constraints exist because XGBoost doesn't validate inputs — it will produce a number for any input, including nonsense. A `min_temperature=-999` would produce a prediction, just a wrong one. Pydantic catches bad inputs at the API boundary before they reach the model.
+These constraints exist because XGBoost doesn't validate inputs — it will produce a number for any input, including nonsense. A `min_temperature=-999` would produce a prediction, just a wrong one. Pydantic catches bad inputs at the API boundary before they reach the model. Corrected in the leakage repair: `RRP`, `RRP_positive`, `RRP_negative`, and `frac_at_neg_RRP` are now all **required** — the pre-repair version made them `Optional` with fabricated defaults (one of which, `demand_pos_RRP`, was a leakage column being defaulted to `100000.0`), which is exactly backwards for a forecasting API: a missing market input should be a 422, not a guess.
 
 ### Feature order enforcement — why XGBoost breaks without it
 
 ```python
-# In app.py — ModelManager.feature_names (must match 2_train_base.py exactly)
-self.feature_names = [
-    'RRP', 'demand_pos_RRP', 'RRP_positive', 'demand_neg_RRP',
-    'RRP_negative', 'frac_at_neg_RRP', 'min_temperature',
-    'max_temperature', 'solar_exposure', 'rainfall',
-    'month_sin', 'month_cos', 'is_weekend', 'school_day_enc', 'holiday_enc'
-]
+# In src/api/app.py — ModelManager.feature_names, imported from the shared contract
+from src.features import MODEL_FEATURE_NAMES
+
+self.feature_names = list(MODEL_FEATURE_NAMES)
+# = ['RRP', 'RRP_positive', 'RRP_negative', 'frac_at_neg_RRP', 'min_temperature',
+#    'max_temperature', 'solar_exposure', 'rainfall', 'month_sin', 'month_cos',
+#    'is_weekend', 'school_day_enc', 'holiday_enc']  # 13 features, leakage columns excluded
 ```
 
-XGBoost's internal tree structure references features by index position, not by name. If I swap `min_temperature` and `max_temperature` in the serving code, the model reads the wrong values into each tree split. The prediction won't error — it will just be silently wrong.
+XGBoost's internal tree structure references features by index position, not by name. If I swap `min_temperature` and `max_temperature` in the serving code, the model reads the wrong values into each tree split. The prediction won't error — it will just be silently wrong. `load_model` additionally now compares `self.model.feature_names` against this list at load time and refuses to load a mismatched model.
 
-Test `test_feature_order_training_vs_serving` catches any future divergence between the two lists.
+This list used to be hand-typed separately in `app.py` (a fifth copy of the feature recipe); it's now imported from `src.features.MODEL_FEATURE_NAMES`, the same tuple training and drift detection use, so it cannot silently diverge. The old guard, `test_feature_order_training_vs_serving`, was a tautology (it compared one list to itself) and was removed along with the rest of `tests/test_feature_engineering.py`; the real guard now is `tests/test_feature_contract.py::test_training_and_api_feature_vectors_are_identical`, which calls `src.features.build_feature_frame` and `src.api.app.request_to_feature_array` on the same input row and asserts identical output.
 
 ---
 
@@ -385,47 +406,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
 
 ---
 
-## 8. Test Suite Explained (`tests/test_feature_engineering.py`)
+## 8. Test Suite Explained (`tests/`)
 
-### TestCyclicEncoding (5 tests)
+**`tests/test_feature_engineering.py` was removed in the 2026-07-20 repair.** Its tests
+re-implemented the cyclic-encoding math and a hardcoded 15-feature list locally instead of
+importing `src/` — including a literal tautology, `test_feature_order_training_vs_serving`,
+which compared one list to itself and could never fail. It tested the *idea*, not the shipped
+code. The current suite, run fresh in a dependency-complete environment: **21 collected, 21
+passed, 0 failed, 0 skipped.** All of it imports real production modules.
 
-| Test | What it validates | Production failure prevented |
-|------|-------------------|------------------------------|
-| `test_december_january_proximity` | Dec-Jan distance < Jan-Jun distance | Model treating winter as discontinuous, missing seasonal demand patterns |
-| `test_opposite_months_are_far` | Jan-Jul maximally distant | Encoding collapse — all months being "similar" |
-| `test_cyclic_symmetry` | distance(12,1) == distance(1,12) | Asymmetric encoding causing direction-dependent errors |
-| `test_all_months_unique` | All 12 (sin,cos) pairs distinct | Two months mapping to same feature values, causing confusion |
-| `test_cyclic_values_in_range` | sin and cos in [-1, 1] | Values outside this range indicate a formula bug |
+| File | Tests | What it validates |
+|------|------:|--------------------|
+| `tests/test_feature_contract.py` | 7 | `src.features.build_feature_frame` excludes the leakage columns; the 13-feature name/order/count contract; cyclic month + weekend encoding properties (`sin²+cos²=1`, weekend flag); training and API feature vectors are byte-identical for the same input row |
+| `tests/test_paths_and_splits.py` | 4 | `src.paths.REPO_ROOT` resolves correctly regardless of caller CWD; the reference/current split boundary and non-overlap invariants |
+| `tests/test_drift_and_promotion.py` | 7 | The corrected `extract_drift_metrics` reads the committed `reports/drift_report_20260720_004220.json` and asserts `n_drifted_features == 11`, `target_drift_detected is True`, score/threshold match exactly; the GREEN/YELLOW/RED severity truth table (parametrized: `(2, False)→GREEN`, `(2, True)→YELLOW`, `(6, False)→YELLOW`, `(6, True)→RED`); the exact `>= 5.0%` promotion boundary; the historical `2.84%` pre-repair scenario still correctly retains the parent as a regression case |
+| `tests/test_api.py` | 3 | 503 when no model is loaded; 422 on an invalid request (`rainfall < 0`); a valid request returns 200 with `features_used == 13`, using the real `src.api.app` FastAPI app via `TestClient` |
 
-**The mathematical assertion:**
-`sqrt((sin(2π×12/12) - sin(2π×1/12))² + (cos(2π×12/12) - cos(2π×1/12))²) ≈ 0.218`
-compared to:
-`sqrt((sin(2π×1/12) - sin(2π×6/12))² + (cos(2π×1/12) - cos(2π×6/12))²) ≈ 1.732`
-
-### TestDateParsing (4 tests)
-
-| Test | What it validates | Production failure prevented |
-|------|-------------------|------------------------------|
-| `test_leap_year_february_29` | 2020-02-29 parses without error | Silent crash dropping valid data; 2020 was a leap year and in our dataset |
-| `test_year_boundary_dates` | Jan 1 → month 1, Dec 31 → month 12 | Off-by-one errors in month extraction |
-| `test_invalid_date_raises_error` | Bad dates raise ValueError | Silent wrong predictions for Feb 30, month 13, etc. |
-| `test_weekend_detection` | Sat/Sun → 1, Mon-Fri → 0 | Misclassified weekend demand patterns |
-
-### TestFeatureConsistency (4 tests)
-
-| Test | What it validates | Production failure prevented |
-|------|-------------------|------------------------------|
-| `test_feature_count` | Exactly 15 features | Extra/missing features causing XGBoost shape errors |
-| `test_feature_order_training_vs_serving` | Order identical in both scripts | Silently wrong predictions from misaligned feature indices |
-| `test_categorical_encoding_consistency` | Y→1, N→0 consistently | Inconsistent encoding flipping school day effect |
-| `test_feature_engineering_end_to_end` | Full pipeline on sample input | Integration regression catching any transformation bug |
-
-### TestProductionReadiness (2 tests)
-
-| Test | What it validates | Production failure prevented |
-|------|-------------------|------------------------------|
-| `test_missing_data_handling` | Optional field defaults are numeric and valid | NaN injection into model when pricing data unavailable |
-| `test_numerical_stability` | sin²+cos²=1 for all months | Floating point corruption in cyclic encoding |
+This machine's *default* Python environment (no dedicated project environment exists on it) lacks
+`evidently`/`mlflow`, so `test_drift_and_promotion.py` fails to collect there — that's a missing
+dependency in that particular environment, not a project defect; in an environment with the full
+`requirements.txt` installed, all 21 tests collect and pass.
 
 ---
 
@@ -438,13 +438,13 @@ compared to:
 smart-grid-base-training/
 ├── base_model_2015_2019 (parent run)
 │   ├── params: max_depth=6, learning_rate=0.05, n_estimators=200, ...
-│   ├── metrics: val_mae=665.87, val_r2=0.9902, val_mape=0.61%
+│   ├── metrics (leakage-free, 13 features): val_mae=4603.01, val_r2=0.6926, val_mape=4.16%
 │   ├── artifacts: feature_importance.png, predictions_vs_actual.png
 │   └── tags: model_version=v1.0_baseline, status=production
 │
 └── child_model_covid_adaptation (child run)
     ├── params: learning_rate=0.01, num_boost_round=50, ...
-    ├── metrics: parent_mae_holdout, child_mae_holdout, improvement_pct
+    ├── metrics: parent_mae_holdout=5789.13, child_mae_holdout=4006.91, improvement_pct=30.79
     ├── artifacts: parent_vs_child_comparison.png
     └── tags: model_type=transfer_learning, parent_model=base_model_2015_2019
 ```
@@ -459,8 +459,11 @@ mlflow ui
 
 **What to look for in the UI:**
 - Both runs in the same experiment — confirms parent/child relationship
-- `val_r2` ≥ 0.99 on base model — confirms the model learned well
-- `improvement_pct` on child run — confirms the fine-tuning helped
+- `val_r2` on the base model is 0.6926 (leakage-free) — below this project's own 0.70 acceptance
+  criterion, worth noting honestly rather than rounding up; the pre-repair val_r2 of 0.9902 was
+  inflated by target leakage and is not a valid comparison point
+- `improvement_pct` on the child run is 30.79% — well above the `>= 5.0%` gate, so the child was
+  promoted to production (`models/production_metadata.json` → `"deployed_model": "child"`)
 
 ---
 
@@ -481,8 +484,10 @@ Right now, predictions go to `logs/predictions.log` — a flat file. In producti
 **4. Prometheus metrics are missing.**
 The `/health` endpoint is binary (healthy/unhealthy). A production API should expose Prometheus metrics: request count, prediction latency histogram, model version, and prediction distribution statistics. These would feed Grafana dashboards.
 
-**5. The Dockerfile uses Python 3.9 but the local environment is Python 3.11.**
-This version mismatch can cause subtle behavior differences. The Dockerfile should match the local development Python version, or both should be pinned to the same version via `.python-version` (pyenv).
+**5. ~~The Dockerfile uses Python 3.9 but the local environment is Python 3.11~~ — fixed.**
+The Dockerfile now uses `python:3.11-slim` for both build stages, matching the development
+environment. `requirements.txt` itself is still unpinned (no exact versions or lock file), which
+remains a real reproducibility gap independent of the Python version match.
 
 ---
 
@@ -503,7 +508,7 @@ This version mismatch can cause subtle behavior differences. The Dockerfile shou
    → Three reasons: (1) data drift may not have happened — unnecessary retraining wastes compute; (2) the COVID data is genuinely different from baseline — naive full retrain loses 5 years of learning; (3) transfer learning achieves better performance than full retrain with 90 days of data (proven on hold-out set).
 
 4. *"What's the biggest risk in your current architecture?"*
-   → Training-serving skew. The feature engineering code is duplicated across `2_train_base.py`, `3_detect_drift.py`, `4_retrain.py`, and `src/api/app.py`. If one diverges, predictions are wrong without any error. The right fix is a shared feature engineering library imported by all four.
+   → This *was* training-serving skew — the feature engineering code used to be duplicated across `2_train_base.py`, `3_detect_drift.py`, `4_retrain.py`, and `src/api/app.py`, so a change in one place could silently diverge from the others. Fixed in the 2026-07-20 repair by centralizing the recipe into `src/features.py` (`build_feature_frame`), imported by all four call sites plus the tests. The current biggest remaining risk is that `evidently`'s dependency floor (`>=0.2.0`) predates the `evidently.legacy` namespace the code actually imports, and there's no lockfile — a clean install at the stated floor can break.
 
 **The systems thinking angle:**
 This isn't just "I trained an XGBoost model." The project demonstrates:

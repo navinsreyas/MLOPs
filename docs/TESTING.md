@@ -2,145 +2,149 @@
 
 ## Overview
 
-This document describes the testing strategy for validating the "Applied Systems Thinking" logic in the feature engineering pipeline.
+This document describes the testing strategy for the pipeline's leakage-free feature contract,
+path resolution, drift-detection regression, and serving API.
 
-**Test Results: ✅ 15/15 tests passing**
+**Test Results: 21/21 tests passing** (collected 21, passed 21, failed 0, skipped 0 — verified
+2026-07-25 in a dependency-complete environment; see `PHASE2_CRITICAL_REPAIR.md` and
+`requirements.txt`/`requirements-dev.txt` for the exact pinned environment this was verified
+against).
 
----
-
-## Test Categories
-
-### 1. **Cyclic Encoding Tests** (Systems Thinking Validation)
-
-Tests that validate the cyclic month encoding preserves seasonal topology:
-
-#### ✅ `test_december_january_proximity`
-**What it tests:** December (12) and January (1) are closer in cyclic space than January and June.
-
-**Why it matters:** In linear encoding, Dec and Jan are 11 units apart. In cyclic encoding, they should be adjacent (one rotation). This proves the model understands seasonal continuity.
-
-**Result:**
-```
-Dec-Jan distance: 0.2181
-Jan-Jun distance: 1.7321
-Ratio: 0.13x closer (13% of the distance)
-```
-
-#### ✅ `test_opposite_months_are_far`
-**What it tests:** Opposite months (6 months apart) are maximally distant.
-
-**Why it matters:** January and July are opposite seasons. They should be far apart in cyclic space.
-
-#### ✅ `test_cyclic_symmetry`
-**What it tests:** `Distance(Dec, Jan) == Distance(Jan, Dec)`
-
-**Why it matters:** Ensures the encoding is mathematically sound and symmetric.
-
-#### ✅ `test_all_months_unique`
-**What it tests:** All 12 months have unique (sin, cos) representations.
-
-**Why it matters:** No collisions - each month has a distinct encoding.
-
-#### ✅ `test_cyclic_values_in_range`
-**What it tests:** sin/cos values are in valid range [-1, 1].
-
-**Why it matters:** Ensures numerical stability and valid trigonometric values.
+**`tests/test_feature_engineering.py` (the file this guide used to describe, 15 tests) was
+removed in the 2026-07-20 leakage repair.** It re-implemented cyclic-month encoding and a
+hardcoded 15-feature list locally instead of importing `src/`, and one of its tests
+(`test_feature_order_training_vs_serving`) compared a list to itself — a tautology that could
+never fail. It was replaced by four test modules that import the real production code directly:
+`tests/test_feature_contract.py`, `tests/test_paths_and_splits.py`,
+`tests/test_drift_and_promotion.py`, and `tests/test_api.py`.
 
 ---
 
-### 2. **Date Parsing Tests** (Robustness Validation)
+## Test Modules
 
-Tests that validate edge cases and production robustness:
+### 1. `tests/test_feature_contract.py` (7 tests) — the feature recipe
 
-#### ✅ `test_leap_year_february_29`
-**What it tests:** Feb 29, 2020 (leap year) parses without errors.
+Imports `src.features.build_feature_frame` and `src.api.app.request_to_feature_array` directly.
 
-**Why it matters:** Critical for production - prevents crashes on edge dates.
+#### `test_leakage_columns_are_excluded_from_model_inputs`
+**What it tests:** `demand_pos_RRP` and `demand_neg_RRP` never appear in the model feature frame.
 
-**Result:**
-```
-Leap year date (2020-02-29) handled correctly
-Month: 2, sin: 0.5000, cos: 0.8660
-```
+**Why it matters:** These two source columns are analytical decompositions that sum to the target
+`demand` for every row (verified on all 2,106 raw rows, max floating-point error `7.28e-11`) — they
+are unavailable before demand is observed, so using them as model inputs was exact target leakage.
+This test is the regression guard against that bug ever coming back.
 
-#### ✅ `test_year_boundary_dates`
-**What it tests:** Jan 1 and Dec 31 parse correctly.
+#### `test_canonical_feature_names_order_and_count`
+**What it tests:** The feature frame has exactly 13 columns, in the canonical order:
 
-**Why it matters:** Year boundaries are high-traffic dates in production.
+1. `RRP`
+2. `RRP_positive`
+3. `RRP_negative`
+4. `frac_at_neg_RRP`
+5. `min_temperature`
+6. `max_temperature`
+7. `solar_exposure`
+8. `rainfall`
+9. `month_sin` (cyclic)
+10. `month_cos` (cyclic)
+11. `is_weekend`
+12. `school_day_enc`
+13. `holiday_enc`
 
-#### ✅ `test_invalid_date_raises_error`
-**What it tests:** Invalid dates (e.g., 2021-02-29) raise `ValueError`.
+**Why it matters:** XGBoost is order-sensitive — if training and serving disagree on column
+order, predictions are silently wrong, not erroring.
 
-**Why it matters:** Fail-fast validation prevents silent errors downstream.
+#### `test_cyclic_and_weekend_encoding` (parametrized, 3 cases)
+**What it tests:** For three sample dates, `sin² + cos² == 1` (Pythagorean identity, proves no
+numerical corruption in the cyclic encoding) and the weekend flag is correct (`2020-01-04`
+Saturday, `2020-01-05` Sunday → 1; `2020-01-06` Monday → 0).
 
-#### ✅ `test_weekend_detection`
-**What it tests:** Saturday and Sunday are correctly marked as weekends.
+#### `test_training_and_api_feature_vectors_are_identical`
+**What it tests:** For the same input row, `src.features.build_feature_frame` (used by
+training/drift) and `src.api.app.request_to_feature_array` (used by serving) produce byte-identical
+output.
 
-**Why it matters:** Weekend flag is a key feature for demand patterns.
+**Why it matters:** This is the direct replacement for the old tautological
+`test_feature_order_training_vs_serving` — it actually calls both code paths and compares their
+output, instead of comparing one list to itself.
 
----
-
-### 3. **Feature Consistency Tests** (Training vs Serving)
-
-Tests that validate consistency between training ([2_train_base.py](src/2_train_base.py)) and serving ([app.py](src/app.py)):
-
-#### ✅ `test_feature_count`
-**What it tests:** Feature engineering produces exactly 15 features.
-
-**Expected features:**
-1. `RRP` (Reserve Reliability Price)
-2. `demand_pos_RRP`
-3. `RRP_positive`
-4. `demand_neg_RRP`
-5. `RRP_negative`
-6. `frac_at_neg_RRP`
-7. `min_temperature`
-8. `max_temperature`
-9. `solar_exposure`
-10. `rainfall`
-11. `month_sin` (cyclic)
-12. `month_cos` (cyclic)
-13. `is_weekend`
-14. `school_day_enc`
-15. `holiday_enc`
-
-#### ✅ `test_feature_order_training_vs_serving`
-**What it tests:** Training and serving use identical feature order.
-
-**Why it matters:** **CRITICAL** - XGBoost is order-sensitive! If feature order differs, predictions will be completely wrong.
-
-#### ✅ `test_categorical_encoding_consistency`
-**What it tests:** `Y -> 1`, `N -> 0` for categorical flags.
-
-**Why it matters:** Ensures consistent encoding between training and serving.
-
-#### ✅ `test_feature_engineering_end_to_end`
-**What it tests:** End-to-end feature engineering produces valid output.
-
-**Validates:**
-- Correct number of features (15)
-- All values are numeric
-- Cyclic values in range [-1, 1]
-- Binary flags are 0 or 1
+#### `test_feature_validation_rejects_invalid_binary_flag`
+**What it tests:** A `school_day`/`holiday` value outside `{'Y', 'N'}` is rejected.
 
 ---
 
-### 4. **Production Readiness Tests**
+### 2. `tests/test_paths_and_splits.py` (4 tests) — repo-root resolution and the time split
 
-Additional tests for robustness:
+#### `test_repository_root_is_canonical_and_cwd_independent`
+**What it tests:** `src.paths.REPO_ROOT` resolves to the same directory regardless of the caller's
+current working directory.
 
-#### ✅ `test_missing_data_handling`
-**What it tests:** Optional pricing features use sensible defaults.
+**Why it matters:** The pre-repair pipeline computed `BASE_DIR` as `Path(__file__).parent.parent`
+from `src/pipeline/*.py`, which resolved to `src/`, not the repository root — every stage and the
+API failed to find their own data/models. This test guards against that class of bug.
 
-**Defaults:**
-- `RRP`: 50.0
-- `demand_pos_RRP`: 100000.0
-- `frac_at_neg_RRP`: 0.0
+#### `test_split_is_chronological`, `test_split_boundary_assigns_2020_01_01_to_current`, `test_split_has_no_row_or_date_overlap`
+**What they test:** The reference/current split is strictly chronological, `2020-01-01` lands in
+`current` (the split rule is `reference < split_date; current >= split_date`), and the two sets
+never overlap in dates.
 
-#### ✅ `test_numerical_stability`
-**What it tests:** `sin² + cos² = 1` (Pythagorean identity).
+---
 
-**Why it matters:** Validates numerical stability of cyclic encoding.
+### 3. `tests/test_drift_and_promotion.py` (7 tests) — drift extraction and the promotion gate
+
+#### `test_committed_evidently_report_extracts_target_drift_true`
+**What it tests:** Reads the real committed `reports/drift_report_20260720_004220.json` and
+asserts `extract_drift_metrics` returns `n_drifted_features == 11`, `target_drift_detected is
+True`, `target_stattest_name == "Wasserstein distance (normed)"`, score `≈0.2435`, threshold
+`0.1` — and that `"demand"` is not counted among the 13 model-input features.
+
+**Why it matters:** The pre-repair extractor read the Evidently report **positionally**
+(`metrics[0]`, `metrics[1]`), which happened to land on the wrong metric and produced a false
+`target_drift: false`. The corrected extractor finds each metric by identity (`metric ==
+'DatasetDriftMetric'`; target by `column_name == 'demand'`) and this test pins the exact
+corrected numbers against the real artifact so that bug can't silently return.
+
+#### `test_drift_severity_policy` (parametrized, 4 cases)
+**What it tests:** The GREEN/YELLOW/RED truth table: `(2, False)→GREEN`, `(2, True)→YELLOW`,
+`(6, False)→YELLOW`, `(6, True)→RED`. RED requires **both** more than 5 drifted features **and**
+target drift — the pre-repair version made RED and YELLOW's conditions swap the target-drift
+requirement in a way that contradicted the documented intent; the real run (11 drifted, target
+drift true) exercises exactly the RED case.
+
+#### `test_exactly_five_percent_improvement_promotes_child`
+**What it tests:** A synthetic 100.0 → 95.0 MAE improvement (exactly 5.0%) promotes the child —
+proves the boundary is `>=`, not `>`.
+
+#### `test_2_84_percent_improvement_retains_parent`
+**What it tests:** A synthetic 1006.15 → 977.62 MAE improvement (2.84%, below the 5.0% gate)
+retains the parent. This is a fixed regression input (not a claim about the current production
+run) — it documents the exact scenario from the pre-repair, leakage-contaminated evaluation,
+preserved here as a boundary-condition test. The real, current leakage-free run produced a much
+larger improvement (30.79%, parent MAE 5,789.13 → child MAE 4,006.91) and the child was promoted
+to production (`models/production_metadata.json` → `"deployed_model": "child"`,
+`"model_version": "v2.0_covid_adapted"`).
+
+---
+
+### 4. `tests/test_api.py` (3 tests) — the serving contract
+
+Uses `fastapi.testclient.TestClient` against the real `src.api.app` app.
+
+#### `test_missing_model_returns_503`
+**What it tests:** `/health` returns 503 when no model is loaded.
+
+#### `test_invalid_request_returns_422`
+**What it tests:** A request with `rainfall = -1.0` is rejected by Pydantic validation.
+
+#### `test_valid_corrected_prediction_uses_13_features`
+**What it tests:** A valid request (all 10 required fields, including the market fields `RRP`,
+`RRP_positive`, `RRP_negative`, `frac_at_neg_RRP` — none of which are optional or defaulted
+anymore) returns 200 with `features_used == 13`.
+
+**Why it matters:** The pre-repair API made six pricing fields `Optional` with fabricated
+defaults (one of which, `demand_pos_RRP=100000.0`, defaulted an actual leakage column). The
+corrected API requires real market data and returns 422 if it's missing, instead of silently
+substituting a guess.
 
 ---
 
@@ -150,13 +154,13 @@ Additional tests for robustness:
 
 ```bash
 # Run all tests
-python -m pytest tests/test_feature_engineering.py -v
+python -m pytest -v
 
 # Run with detailed output
-python -m pytest tests/test_feature_engineering.py -vv
+python -m pytest -vv
 
 # Run with coverage report
-python -m pytest tests/test_feature_engineering.py --cov=src --cov-report=html
+python -m pytest --cov=src --cov-report=html
 ```
 
 ### Using the Test Runner
@@ -181,28 +185,20 @@ python run_tests.py --markers
 
 ### Successful Run
 
+Reproduced 2026-07-25 in a fresh virtual environment built from the pinned `requirements.txt` +
+`requirements-dev.txt`:
+
 ```
 ============================= test session starts =============================
-platform win32 -- Python 3.11.9, pytest-9.0.2, pluggy-1.6.0
-collected 15 items
+platform win32 -- Python 3.11.15, pytest-9.1.1, pluggy-1.6.0
+collected 21 items
 
-tests/test_feature_engineering.py::TestCyclicEncoding::test_december_january_proximity PASSED [  6%]
-tests/test_feature_engineering.py::TestCyclicEncoding::test_opposite_months_are_far PASSED [ 13%]
-tests/test_feature_engineering.py::TestCyclicEncoding::test_cyclic_symmetry PASSED [ 20%]
-tests/test_feature_engineering.py::TestCyclicEncoding::test_all_months_unique PASSED [ 26%]
-tests/test_feature_engineering.py::TestCyclicEncoding::test_cyclic_values_in_range PASSED [ 33%]
-tests/test_feature_engineering.py::TestDateParsing::test_leap_year_february_29 PASSED [ 40%]
-tests/test_feature_engineering.py::TestDateParsing::test_year_boundary_dates PASSED [ 46%]
-tests/test_feature_engineering.py::TestDateParsing::test_invalid_date_raises_error PASSED [ 53%]
-tests/test_feature_engineering.py::TestDateParsing::test_weekend_detection PASSED [ 60%]
-tests/test_feature_engineering.py::TestFeatureConsistency::test_feature_count PASSED [ 66%]
-tests/test_feature_engineering.py::TestFeatureConsistency::test_feature_order_training_vs_serving PASSED [ 73%]
-tests/test_feature_engineering.py::TestFeatureConsistency::test_categorical_encoding_consistency PASSED [ 80%]
-tests/test_feature_engineering.py::TestFeatureConsistency::test_feature_engineering_end_to_end PASSED [ 86%]
-tests/test_feature_engineering.py::TestProductionReadiness::test_missing_data_handling PASSED [ 93%]
-tests/test_feature_engineering.py::TestProductionReadiness::test_numerical_stability PASSED [100%]
+tests\test_api.py ...                                                    [ 14%]
+tests\test_drift_and_promotion.py .......                                [ 47%]
+tests\test_feature_contract.py .......                                   [ 80%]
+tests\test_paths_and_splits.py ....                                      [100%]
 
-============================= 15 passed in 1.31s ==============================
+======================= 21 passed, 3 warnings in 22.41s =======================
 ```
 
 ---
@@ -213,30 +209,38 @@ tests/test_feature_engineering.py::TestProductionReadiness::test_numerical_stabi
 
 When presenting this to recruiters/interviewers, emphasize:
 
-1. **Mathematical Rigor:**
-   - "I validated that December and January are 13% of the distance apart compared to January and June in cyclic space"
-   - "I ensured the Pythagorean identity (sin² + cos² = 1) holds for all months"
+1. **Found and fixed my own bug:**
+   - "I discovered exact target leakage in my own pipeline — two source columns summed to the
+     label and were being used as model features. I removed them, re-derived a 13-feature
+     contract, and re-ran the full pipeline end to end."
+   - "I found that my drift-detection code was reading the wrong Evidently metric by list
+     position, silently inverting the target-drift status — and fixed it to look up metrics by
+     identity instead."
 
-2. **Production Robustness:**
-   - "I tested leap year handling (Feb 29) to prevent production crashes"
-   - "I validated feature order consistency between training and serving to prevent silent errors"
+2. **Tests import production code, not copies:**
+   - "Every test imports `src.features`, `src.paths`, `src.pipeline.*`, or `src.api.app` directly
+     — there's no local reimplementation of the logic being tested."
+   - "The training/serving consistency test actually calls both code paths on the same input and
+     compares their output, instead of comparing a list to itself."
 
-3. **Domain Knowledge:**
-   - "Cyclic encoding is critical because energy demand in December is similar to January (winter), not June (summer)"
-   - "Linear encoding would treat Dec-Jan as 11 units apart, breaking seasonality"
+3. **Mathematical Rigor:**
+   - "I validated the Pythagorean identity (sin² + cos² = 1) holds for the cyclic month encoding
+     on real sample dates."
 
-4. **Testing Philosophy:**
-   - "I didn't just test that the code works - I tested that the Systems Thinking is correct"
-   - "These tests validate assumptions, not just implementation"
+4. **Production Robustness:**
+   - "I validated the exact `>= 5.0%` promotion boundary and a historical below-threshold
+     scenario as regression tests, so the promotion gate's edge cases are pinned."
 
 ### Demo Flow
 
-1. **Show the test file:** `tests/test_feature_engineering.py`
+1. **Show the test files:** `tests/test_feature_contract.py`, `tests/test_drift_and_promotion.py`
 2. **Run the tests:** `python run_tests.py --verbose`
 3. **Explain key tests:**
-   - `test_december_january_proximity` - proves cyclic encoding works
-   - `test_leap_year_february_29` - shows production robustness
-   - `test_feature_order_training_vs_serving` - prevents silent errors
+   - `test_leakage_columns_are_excluded_from_model_inputs` — proves the leakage bug can't come back
+   - `test_committed_evidently_report_extracts_target_drift_true` — pins the corrected drift
+     numbers against the real committed report
+   - `test_training_and_api_feature_vectors_are_identical` — proves training and serving can't
+     silently diverge
 4. **Show test coverage:** `python run_tests.py --coverage`
 
 ---
@@ -249,15 +253,11 @@ To extend testing:
    - Test full pipeline end-to-end
    - Validate data processing → training → drift detection → retraining
 
-2. **API Tests:**
-   - Test FastAPI endpoints with `pytest-asyncio`
-   - Validate request/response schemas
-
-3. **Model Tests:**
+2. **Model Tests:**
    - Test model predictions on known samples
    - Validate model reproducibility (same inputs → same outputs)
 
-4. **Performance Tests:**
+3. **Performance Tests:**
    - Benchmark feature engineering speed
    - Test API latency under load
 
@@ -268,19 +268,24 @@ To extend testing:
 ```
 tests/
 ├── __init__.py                      # Package init
-├── test_feature_engineering.py      # Feature engineering tests (15 tests)
-└── conftest.py                      # (Future) pytest fixtures
+├── conftest.py                      # Shared pytest fixtures
+├── test_feature_contract.py         # Feature contract & leakage exclusion (7 tests)
+├── test_paths_and_splits.py         # Repo-root resolution & time split (4 tests)
+├── test_drift_and_promotion.py      # Drift extraction & promotion gate (7 tests)
+└── test_api.py                      # FastAPI serving contract (3 tests)
 
 pytest.ini                            # Pytest configuration
 run_tests.py                          # Test runner script
-TESTING.md                            # This file
+requirements-dev.txt                  # pytest, pytest-cov (on top of requirements.txt)
+docs/TESTING.md                       # This file
 ```
 
 ---
 
 ## Continuous Integration (CI/CD)
 
-To add automated testing to GitHub Actions:
+Not yet implemented — no `.github/workflows/` exists in this repository. To add automated testing
+to GitHub Actions:
 
 ```yaml
 # .github/workflows/test.yml
@@ -296,7 +301,7 @@ jobs:
       - uses: actions/setup-python@v2
         with:
           python-version: '3.11'
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: pytest tests/ --cov=src --cov-report=xml
       - uses: codecov/codecov-action@v2
 ```
@@ -305,12 +310,10 @@ jobs:
 
 ## Summary
 
-**✅ All 15 tests passing**
-
-This testing suite validates that your MLOps pipeline demonstrates:
-- ✅ Mathematical correctness (cyclic encoding)
-- ✅ Production robustness (leap years, edge cases)
-- ✅ Consistency (training vs serving)
-- ✅ Systems thinking (seasonal topology)
-
-These tests prove your understanding goes beyond "code that works" to "code that thinks."
+**21/21 tests passing**, importing production code directly, covering:
+- Leakage exclusion and the 13-feature canonical contract
+- Repository-root path resolution and the chronological time split
+- Drift-metric extraction by identity (not list position) and the GREEN/YELLOW/RED severity
+  truth table, pinned against the real committed drift report
+- The exact `>= 5.0%` promotion boundary
+- The FastAPI serving contract, including required (not defaulted) market inputs

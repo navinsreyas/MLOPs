@@ -4,7 +4,7 @@
 
 This guide covers containerizing the Smart Grid Demand Forecasting API using Docker for portable, production-ready deployment.
 
-**Image Size:** ~450 MB (optimized with multi-stage build)
+**Image Size:** not yet measured — pending verified build (multi-stage build)
 **Base:** `python:3.9-slim`
 **Security:** Non-root user, health checks, minimal attack surface
 
@@ -127,7 +127,7 @@ docker build \
 docker build --progress=plain -t smart-grid-mlops:latest .
 ```
 
-**Build time:** ~3-5 minutes (first build), ~30 seconds (subsequent builds with cache)
+**Build time:** not yet measured — pending verified build
 
 #### Using Docker Compose
 
@@ -213,6 +213,9 @@ Open in browser:
 
 #### Make a Prediction
 
+All ten fields below are **required** — the API never invents defaults for prediction-time
+market/weather inputs.
+
 ```bash
 # Using curl
 curl -X POST http://localhost:8000/predict \
@@ -224,15 +227,20 @@ curl -X POST http://localhost:8000/predict \
     "solar_exposure": 15.0,
     "rainfall": 0.0,
     "school_day": "Y",
-    "holiday": "N"
+    "holiday": "N",
+    "RRP": 45.0,
+    "RRP_positive": 45.0,
+    "RRP_negative": 0.0,
+    "frac_at_neg_RRP": 0.0
   }'
 
-# Expected response:
+# Actual response (reproduced locally against the committed models/production_model.json
+# via fastapi.testclient.TestClient, 2026-07-25):
 {
-  "predicted_demand": 125340.56,
+  "predicted_demand": 118289.23,
   "model_version": "v2.0_covid_adapted",
-  "timestamp": "2026-01-29T12:34:56.789Z",
-  "features_used": 15
+  "timestamp": "2026-07-25T10:44:59.790885+00:00",
+  "features_used": 13
 }
 ```
 
@@ -249,7 +257,11 @@ data = {
     "solar_exposure": 15.0,
     "rainfall": 0.0,
     "school_day": "Y",
-    "holiday": "N"
+    "holiday": "N",
+    "RRP": 45.0,
+    "RRP_positive": 45.0,
+    "RRP_negative": 0.0,
+    "frac_at_neg_RRP": 0.0
 }
 
 response = requests.post(url, json=data)
@@ -536,7 +548,7 @@ docker build --no-cache -t smart-grid-mlops:latest .
 Edit `Dockerfile` CMD to adjust workers:
 
 ```dockerfile
-CMD ["uvicorn", "src.app:app", \
+CMD ["uvicorn", "src.api.app:app", \
      "--host", "0.0.0.0", \
      "--port", "8000", \
      "--workers", "8"]  # Increase for higher throughput
@@ -546,7 +558,7 @@ CMD ["uvicorn", "src.app:app", \
 
 ### Image Size Optimization
 
-Current image: ~450 MB
+Current image size: not yet measured — pending verified build
 
 Further optimization:
 ```dockerfile
@@ -649,7 +661,7 @@ docker-compose down     # Stop
 When presenting this to recruiters:
 
 1. **Show the Dockerfile:**
-   - "I used a multi-stage build to reduce image size by 40%"
+   - "I used a multi-stage build to reduce image size (exact reduction not yet measured — pending verified build)"
    - "Non-root user improves security"
 
 2. **Demonstrate deployment:**

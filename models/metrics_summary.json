@@ -1,0 +1,41 @@
+{
+  "source": "PHASE2_CRITICAL_REPAIR.md",
+  "note": "Committed so headline metrics have a machine-readable artifact instead of living only in markdown prose. Values copied exactly from PHASE2_CRITICAL_REPAIR.md's leakage-free base-model metrics table and leakage-free drift and retraining results section; full-precision fields preserve the source document's own precision, *_rounded fields match the 2-4 decimal figures quoted in README.md.",
+  "n_features": 13,
+  "base_model": {
+    "best_iteration": 172,
+    "train_mae": 1969.105115,
+    "val_mae": 4603.013478,
+    "val_mae_rounded": 4603.01,
+    "train_rmse": 2586.031386,
+    "val_rmse": 6065.558011,
+    "train_mape_pct": 1.646891,
+    "val_mape_pct": 4.160953,
+    "train_r2": 0.963983,
+    "val_r2": 0.692608,
+    "val_r2_rounded": 0.6926
+  },
+  "drift": {
+    "n_drifted_features": 11,
+    "n_model_features": 13,
+    "share_drifted_features": 0.846154,
+    "target_drift_detected": true,
+    "target_stattest_name": "Wasserstein distance (normed)",
+    "target_drift_score": 0.2434599423848401,
+    "target_stattest_threshold": 0.1,
+    "severity": "RED"
+  },
+  "retrain": {
+    "parent_holdout_mae": 5789.1294202044055,
+    "parent_holdout_mae_rounded": 5789.13,
+    "parent_holdout_rmse": 7358.107801400116,
+    "child_holdout_mae": 4006.908199685538,
+    "child_holdout_mae_rounded": 4006.91,
+    "child_holdout_rmse": 5368.646130282071,
+    "improvement_pct": 30.785651712998668,
+    "improvement_pct_rounded": 30.79,
+    "promotion_threshold_pct": 5.0,
+    "deployed_model": "child",
+    "model_version": "v2.0_covid_adapted"
+  }
+}
