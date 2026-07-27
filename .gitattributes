@@ -1,0 +1,7 @@
+# Generated Evidently reports: keep them tracked, but exclude them from
+# GitHub language statistics and collapse them in diffs.
+reports/*.html linguist-generated=true
+outputs/**/*.html linguist-generated=true
+
+# Archived historical run evidence, not active source.
+outputs/invalidated_target_leakage_run/** linguist-vendored=true
