@@ -80,8 +80,10 @@ data (AEMO/data.vic.gov.au origin): 2,106 daily rows, 2015-01-01 through 2020-10
 
 Two source columns, `demand_pos_RRP` and `demand_neg_RRP`, are analytical decompositions
 that sum to the target `demand` for every row. They are retained in raw/processed data for
-auditability but are never used as model, drift, or serving inputs — see
-`documents/PHASE2_CRITICAL_REPAIR.md` for the full leakage analysis.
+auditability but are never used as model, drift, or serving inputs. Removing them reduced the
+model feature contract from 15 to 13; see the
+[Phase 2 critical repair](documents/PHASE2_CRITICAL_REPAIR.md#leakage-analysis-and-corrected-feature-contract)
+for the full leakage analysis and corrected feature list.
 
 ---
 
@@ -511,10 +513,17 @@ pip install -r requirements-dev.txt   # adds duckdb + streamlit on top of requir
 
 ### 3. MLOps Best Practices
 - ✅ **Experiment Tracking**: MLflow with parent-child lineage
-- ✅ **Drift Monitoring**: Evidently with KS/Chi-squared tests
+- ✅ **Drift Monitoring**: Evidently drift signals with GREEN/YELLOW/RED severity gating
 - ✅ **Model Versioning**: JSON format (portable, VCS-friendly)
 - ✅ **API-First Serving**: FastAPI with auto-documentation
 - ✅ **Health Checks**: Load balancer integration
+- ✅ **Docker Containerization**: Multi-stage
+  [Dockerfile](Dockerfile), [Compose configuration](docker-compose.yml), build scripts for
+  [Linux/macOS](docker-build.sh) and [Windows](docker-build.bat), and
+  [.dockerignore](.dockerignore)
+- ✅ **Leakage Audit Trail**: Documented
+  [15 → 13 feature reduction](documents/PHASE2_CRITICAL_REPAIR.md#leakage-analysis-and-corrected-feature-contract)
+  with target-derived inputs excluded from training, drift monitoring, and serving
 
 ### 4. Advanced ML Techniques
 - ✅ **Transfer Learning**: Fine-tuning on 90 days vs. full retrain
@@ -600,10 +609,9 @@ listed below.
 To further enhance this portfolio project:
 
 1. **Airflow/Prefect Orchestration**: Automate the 5-script pipeline
-2. **Docker Containerization**: Package API for deployment
-3. **A/B Testing**: Gradual rollout of child model (10% → 100%)
-4. **Prometheus Monitoring**: Track API latency, throughput, error rates
-5. **Feature Store**: Centralize feature engineering logic
+2. **A/B Testing**: Gradual rollout of child model (10% → 100%)
+3. **Prometheus Monitoring**: Track API latency, throughput, error rates
+4. **Feature Store**: Centralize feature engineering logic
 
 ---
 
